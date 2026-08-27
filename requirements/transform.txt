@@ -1,0 +1,9 @@
+# dbt + Soda, both targeting Trino.
+#
+# Note: soda-core-duckdb pins duckdb==1.0.0 while dbt-duckdb wants 1.5.x,
+# so the two DuckDB adapters cannot share an environment. Everything here
+# targets Trino instead, which is what actually serves the Iceberg tables.
+dbt-core==1.12.3
+dbt-trino==1.10.3
+soda-core==3.5.6
+soda-core-trino==3.5.6

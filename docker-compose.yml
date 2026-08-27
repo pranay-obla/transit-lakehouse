@@ -1,0 +1,357 @@
+# ──────────────────────────────────────────────────────────────────────────
+# transit-lakehouse
+#
+# Profiles keep `make up` small enough to boot in a few minutes on a laptop:
+#   (default)       redpanda, minio, nessie, spark, trino, dashboard
+#   lineage         + marquez, marquez-web, marquez-db
+#   orchestration   + dagster webserver & daemon
+#   airflow         + airflow standalone
+#
+# Memory limits are deliberate. The full set of profiles will not fit in
+# 16 GB; the default set is sized to leave the host ~5 GB of headroom.
+# ──────────────────────────────────────────────────────────────────────────
+
+x-aws-env: &aws-env
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+  AWS_REGION: ${AWS_REGION}
+  AWS_DEFAULT_REGION: ${AWS_REGION}
+
+services:
+
+  # ── streaming bus ───────────────────────────────────────────────────────
+  redpanda:
+    image: redpandadata/redpanda:${REDPANDA_VERSION}
+    container_name: redpanda
+    command:
+      - redpanda start
+      - --smp 1
+      - --memory 800M
+      - --reserve-memory 0M
+      - --overprovisioned
+      - --node-id 0
+      - --check=false
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr redpanda:33145
+      - --advertise-rpc-addr redpanda:33145
+    ports:
+      - "19092:19092"   # kafka  (host)
+      - "18081:18081"   # schema registry
+      - "18082:18082"   # http proxy
+      - "9644:9644"     # admin
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health -X brokers=localhost:9092 | grep -q 'Healthy:.*true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { memory: 1100M }
+
+  redpanda-console:
+    image: redpandadata/console:${REDPANDA_CONSOLE_VERSION}
+    container_name: redpanda-console
+    profiles: ["ui"]
+    depends_on:
+      redpanda: { condition: service_healthy }
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SCHEMAREGISTRY_ENABLED: "true"
+      KAFKA_SCHEMAREGISTRY_URLS: http://redpanda:8081
+    ports:
+      - "8090:8080"
+    deploy:
+      resources:
+        limits: { memory: 220M }
+
+  # ── object store ────────────────────────────────────────────────────────
+  minio:
+    image: minio/minio:${MINIO_VERSION}
+    container_name: minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY}
+      MINIO_DOMAIN: minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"   # console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { memory: 350M }
+
+  # one-shot: create the warehouse bucket, then exit
+  minio-init:
+    image: minio/mc:latest
+    container_name: minio-init
+    depends_on:
+      minio: { condition: service_healthy }
+    environment: *aws-env
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${AWS_ACCESS_KEY_ID} $${AWS_SECRET_ACCESS_KEY} &&
+      mc mb --ignore-existing local/${WAREHOUSE_BUCKET} &&
+      mc mb --ignore-existing local/${WAREHOUSE_BUCKET}-quarantine &&
+      echo 'buckets ready' "
+    restart: "no"
+
+  # The nessie image runs as uid 10000 and does not contain /nessie, so a
+  # named volume mounted there is created root-owned and RocksDB cannot
+  # open its LOG file. Fix the ownership once, up front.
+  nessie-init:
+    image: alpine:3.21
+    container_name: nessie-init
+    volumes:
+      - nessie-data:/nessie/data
+    command: ["sh", "-c", "chown -R 10000:10001 /nessie/data && echo 'nessie volume ready'"]
+    restart: "no"
+
+  # ── iceberg REST catalog (Nessie: gives us branches for write-audit-publish)
+  nessie:
+    image: ghcr.io/projectnessie/nessie:${NESSIE_VERSION}
+    container_name: nessie
+    depends_on:
+      minio-init: { condition: service_completed_successfully }
+      nessie-init: { condition: service_completed_successfully }
+    environment:
+      nessie.version.store.type: ROCKSDB
+      nessie.version.store.persist.rocks.database-path: /nessie/data
+      nessie.catalog.default-warehouse: warehouse
+      nessie.catalog.warehouses.warehouse.location: s3://${WAREHOUSE_BUCKET}/warehouse
+      nessie.catalog.service.s3.default-options.region: ${AWS_REGION}
+      nessie.catalog.service.s3.default-options.endpoint: ${S3_ENDPOINT}
+      nessie.catalog.service.s3.default-options.path-style-access: "true"
+      nessie.catalog.service.s3.default-options.auth-type: STATIC
+      nessie.catalog.service.s3.default-options.access-key: urn:nessie-secret:quarkus:s3-creds
+      s3-creds.name: ${AWS_ACCESS_KEY_ID}
+      s3-creds.secret: ${AWS_SECRET_ACCESS_KEY}
+      nessie.server.authentication.enabled: "false"
+    ports:
+      - "19120:19120"
+    volumes:
+      - nessie-data:/nessie/data
+    healthcheck:
+      # Quarkus serves health on its separate management port (9000),
+      # not on the API port.
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/q/health/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { memory: 600M }
+
+  # ── spark (driver runs jobs in local[*]; jars baked into the image) ──────
+  spark:
+    build:
+      context: .
+      dockerfile: docker/spark.Dockerfile
+      args:
+        SPARK_VERSION: ${SPARK_VERSION}
+        SCALA_VERSION: ${SCALA_VERSION}
+        ICEBERG_VERSION: ${ICEBERG_VERSION}
+    image: transit-lakehouse/spark:${SPARK_VERSION}
+    container_name: spark
+    depends_on:
+      nessie: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+    env_file: .env
+    environment:
+      <<: *aws-env
+      PYTHONPATH: /opt/app
+      SPARK_LOCAL_DIRS: /tmp/spark-local
+    volumes:
+      - .:/opt/app
+      - spark-checkpoints:/opt/checkpoints
+      - spark-local:/tmp/spark-local
+      - gtfs-cache:/opt/gtfs_cache
+    working_dir: /opt/app
+    # idle by default; `make stream` / `make backfill` exec into it
+    command: ["sleep", "infinity"]
+    ports:
+      - "4040:4040"   # spark UI while a job runs
+    deploy:
+      resources:
+        limits: { memory: 2600M }
+
+  # ── ingest: protobuf -> redpanda ────────────────────────────────────────
+  producer:
+    build:
+      context: .
+      dockerfile: docker/python.Dockerfile
+    image: transit-lakehouse/python:latest
+    container_name: producer
+    depends_on:
+      redpanda: { condition: service_healthy }
+    env_file: .env
+    environment:
+      KAFKA_BOOTSTRAP: redpanda:9092
+      PYTHONPATH: /opt/app
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - .:/opt/app
+      - gtfs-cache:/opt/gtfs_cache
+    working_dir: /opt/app
+    command: ["python", "-m", "ingest.producer"]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { memory: 250M }
+
+  # ── query engine ────────────────────────────────────────────────────────
+  trino:
+    image: trinodb/trino:${TRINO_VERSION}
+    container_name: trino
+    depends_on:
+      nessie: { condition: service_healthy }
+    environment: *aws-env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./conf/trino/catalog:/etc/trino/catalog:ro
+      - ./conf/trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./conf/trino/config.properties:/etc/trino/config.properties:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { memory: 1500M }
+
+  # ── serving ─────────────────────────────────────────────────────────────
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/python.Dockerfile
+    image: transit-lakehouse/python:latest
+    container_name: dashboard
+    depends_on:
+      trino: { condition: service_healthy }
+    env_file: .env
+    environment:
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+      PYTHONPATH: /opt/app
+    volumes:
+      - .:/opt/app
+    working_dir: /opt/app
+    command: ["streamlit", "run", "serving/dashboard.py",
+              "--server.port=8501", "--server.address=0.0.0.0",
+              "--server.headless=true", "--browser.gatherUsageStats=false"]
+    ports:
+      - "8501:8501"
+    deploy:
+      resources:
+        limits: { memory: 380M }
+
+  # ── transform: dbt + soda (both over trino) ─────────────────────────────
+  transform:
+    build:
+      context: .
+      dockerfile: docker/transform.Dockerfile
+    image: transit-lakehouse/transform:latest
+    container_name: transform
+    depends_on:
+      trino: { condition: service_healthy }
+    env_file: .env
+    environment:
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+      TRINO_USER: dbt
+      DBT_PROFILES_DIR: /opt/app/dbt
+      PYTHONPATH: /opt/app
+    volumes:
+      - .:/opt/app
+    working_dir: /opt/app/dbt
+    # idle; `make dbt` / `make quality` exec into it
+    command: ["sleep", "infinity"]
+    deploy:
+      resources:
+        limits: { memory: 400M }
+
+  # ── lineage (profile: lineage) ──────────────────────────────────────────
+  marquez-db:
+    image: postgres:${POSTGRES_VERSION}
+    container_name: marquez-db
+    profiles: ["lineage"]
+    environment:
+      POSTGRES_USER: marquez
+      POSTGRES_PASSWORD: marquez
+      POSTGRES_DB: marquez
+    volumes:
+      - marquez-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marquez"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits: { memory: 400M }
+
+  marquez:
+    image: marquezproject/marquez:${MARQUEZ_VERSION}
+    container_name: marquez
+    profiles: ["lineage"]
+    depends_on:
+      marquez-db: { condition: service_healthy }
+    environment:
+      MARQUEZ_PORT: "5000"
+      MARQUEZ_ADMIN_PORT: "5001"
+      POSTGRES_HOST: marquez-db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: marquez
+      POSTGRES_USER: marquez
+      POSTGRES_PASSWORD: marquez
+    ports:
+      - "5000:5000"
+      - "5001:5001"
+    deploy:
+      resources:
+        limits: { memory: 600M }
+
+  marquez-web:
+    image: marquezproject/marquez-web:${MARQUEZ_VERSION}
+    container_name: marquez-web
+    profiles: ["lineage"]
+    depends_on: [marquez]
+    environment:
+      MARQUEZ_HOST: marquez
+      MARQUEZ_PORT: "5000"
+    ports:
+      - "3000:3000"
+    deploy:
+      resources:
+        limits: { memory: 400M }
+
+volumes:
+  redpanda-data:
+  minio-data:
+  nessie-data:
+  spark-checkpoints:
+  spark-local:
+  gtfs-cache:
+  marquez-db-data:
+
+networks:
+  default:
+    name: transit-lakehouse
