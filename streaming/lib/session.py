@@ -8,13 +8,38 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
 from typing import Optional
+from urllib.parse import urlparse
 
 from pyspark.sql import SparkSession
 
 from common.config import LAKE
 
 log = logging.getLogger(__name__)
+
+
+def _lineage_reachable(url: Optional[str], timeout: float = 1.0) -> bool:
+    """True only if an OpenLineage collector is actually accepting connections.
+
+    The listener runs on Spark's async event queue, and an emit failure
+    there propagates through tryOrStopSparkContext and kills the job. A
+    lineage backend that is merely absent — which is the normal case when
+    the `lineage` profile is not running — must never be able to do that,
+    so the listener is not attached at all unless the endpoint answers.
+    """
+    if not url:
+        return False
+    parsed = urlparse(url)
+    host, port = parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+    if not host:
+        return False
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        log.warning("openlineage endpoint %s unreachable — lineage disabled for this run", url)
+        return False
 
 
 def build_spark(
@@ -69,7 +94,7 @@ def build_spark(
         "spark.sql.session.timeZone": "UTC",
     }
 
-    if openlineage and os.getenv("OPENLINEAGE_URL"):
+    if openlineage and _lineage_reachable(os.getenv("OPENLINEAGE_URL")):
         conf.update({
             "spark.extraListeners": "io.openlineage.spark.agent.OpenLineageSparkListener",
             "spark.openlineage.transport.type": "http",
