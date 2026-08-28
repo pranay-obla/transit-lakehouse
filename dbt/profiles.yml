@@ -1,0 +1,22 @@
+# Kept in the repo (no secrets) so `make dbt` works with no setup.
+transit_lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: trino
+      method: none
+      host: "{{ env_var('TRINO_HOST', 'trino') }}"
+      port: "{{ env_var('TRINO_PORT', '8080') | int }}"
+      user: "{{ env_var('TRINO_USER', 'dbt') }}"
+      catalog: lakehouse
+      schema: gold
+      http_scheme: http
+      # Trino is capped at 1.5 GB here. Four concurrent CTAS queries
+      # starve each other until the coordinator abandons the tasks
+      # (ABANDONED_TASK after ~11 min on 20k rows). Two is the most this
+      # box sustains; raise it if you give Trino more memory.
+      threads: 2
+      # Iceberg tables are created through the REST catalog; Trino needs
+      # to be told the file format explicitly or it defaults to ORC.
+      table_properties:
+        format: "'PARQUET'"

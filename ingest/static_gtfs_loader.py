@@ -164,25 +164,46 @@ def download(url: str, cache_dir: str) -> tuple[str, str]:
 def read_gtfs_table(spark: SparkSession, zip_path: str, member: str) -> Optional[DataFrame]:
     """Read one .txt member out of the GTFS zip as a DataFrame of strings.
 
-    Everything is read as a string and cast explicitly afterwards. GTFS
-    files are full of empty fields, and letting Spark infer types means
-    a column's type depends on which feed version you happened to load.
-    """
-    with zipfile.ZipFile(zip_path) as zf:
-        names = {n.split("/")[-1]: n for n in zf.namelist()}
-        target = names.get(f"{member}.txt")
-        if target is None:
-            log.warning("%s.txt absent from %s", member, os.path.basename(zip_path))
-            return None
-        raw = zf.read(target).decode("utf-8-sig")
+    The member is extracted to disk and handed to Spark's CSV reader
+    rather than being marshalled through a Python list of tuples:
+    stop_times.txt is 104 MB / ~2M rows, and building that in the driver
+    is both slow and a good way to meet the driver memory limit.
 
-    reader = csv.DictReader(io.StringIO(raw))
-    fields = reader.fieldnames or []
-    rows = [tuple((r.get(c) or None) for c in fields) for r in reader]
-    if not rows:
-        return None
-    schema = StructType([StructField(c, StringType()) for c in fields])
-    return spark.createDataFrame(rows, schema)
+    Everything is read as a string and cast explicitly afterwards. GTFS
+    files are full of empty fields, and letting Spark infer types means a
+    column's type depends on which feed version you happened to load.
+    """
+    extract_dir = os.path.join(GTFS.cache_dir, "_extracted",
+                               os.path.basename(zip_path).replace(".zip", ""))
+    os.makedirs(extract_dir, exist_ok=True)
+    out_path = os.path.join(extract_dir, f"{member}.txt")
+
+    if not os.path.exists(out_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = {n.split("/")[-1]: n for n in zf.namelist()}
+            target = names.get(f"{member}.txt")
+            if target is None:
+                log.warning("%s.txt absent from %s", member, os.path.basename(zip_path))
+                return None
+            with zf.open(target) as src, open(out_path, "wb") as dst:
+                dst.write(src.read())
+
+    df = (
+        spark.read
+        .option("header", "true")
+        .option("inferSchema", "false")
+        .option("mode", "PERMISSIVE")
+        # GTFS quotes fields containing commas; multiLine is off because
+        # no GTFS field legitimately contains a newline and enabling it
+        # forces a non-splittable read of a 104 MB file.
+        .option("quote", '"')
+        .option("escape", '"')
+        .csv(f"file://{out_path}")
+    )
+    # Empty CSV cells arrive as "" ; normalise to NULL so coalesce works.
+    return df.select(*[
+        F.when(F.trim(F.col(c)) == "", None).otherwise(F.col(c)).alias(c) for c in df.columns
+    ])
 
 
 def stage(df: DataFrame, spec: DimSpec, rel: FeedRelease) -> DataFrame:
@@ -281,16 +302,85 @@ def apply_scd2(spark: SparkSession, staged: DataFrame, spec: DimSpec, rel: FeedR
     return stats
 
 
-def register_release(spark: SparkSession, rel: FeedRelease, sha: str, counts: Dict[str, int]) -> None:
+def gtfs_seconds(col):
+    """GTFS HH:MM:SS -> seconds since service-day start.
+
+    Hours may exceed 23: "25:30:00" is 01:30 the following calendar day
+    but still belongs to the previous service day. Parsing this as a
+    clock time silently corrupts every late-night trip, so it is parsed
+    as an offset instead.
+    """
+    parts = F.split(col, ":")
+    return (parts.getItem(0).cast("int") * 3600
+            + parts.getItem(1).cast("int") * 60
+            + parts.getItem(2).cast("int"))
+
+
+def load_stop_times(spark: SparkSession, zip_path: str, rel: FeedRelease) -> int:
+    """Load one release's timetable as a snapshot, replacing any prior load."""
+    df = read_gtfs_table(spark, zip_path, "stop_times")
+    if df is None:
+        return 0
+
+    for c in ("stop_headsign", "pickup_type", "drop_off_type", "timepoint"):
+        if c not in df.columns:
+            df = df.withColumn(c, F.lit(None).cast("string"))
+
+    out = (
+        df.select(
+            F.lit(rel.feed_version).alias("feed_version"),
+            F.to_date(F.lit(rel.start_date.isoformat())).alias("valid_from"),
+            (F.to_date(F.lit(rel.end_date.isoformat())) if rel.end_date
+             else F.lit(None).cast("date")).alias("valid_to"),
+            F.col("trip_id"),
+            F.col("stop_id"),
+            F.col("stop_sequence").cast("int").alias("stop_sequence"),
+            F.col("arrival_time").alias("arrival_time_raw"),
+            F.col("departure_time").alias("departure_time_raw"),
+            gtfs_seconds(F.col("arrival_time")).alias("arrival_seconds"),
+            gtfs_seconds(F.col("departure_time")).alias("departure_seconds"),
+            F.col("stop_headsign"),
+            F.col("pickup_type").cast("int").alias("pickup_type"),
+            F.col("drop_off_type").cast("int").alias("drop_off_type"),
+            F.col("timepoint").cast("int").alias("timepoint"),
+            F.current_timestamp().alias("loaded_at"),
+        )
+    )
+    # Snapshot semantics: one load per release, replayable.
+    spark.sql(f"DELETE FROM {LAKE.t_schedule_stop_times} "
+              f"WHERE feed_version = {sql_str(rel.feed_version)}")
+    align_to_table(spark, out, LAKE.t_schedule_stop_times) \
+        .writeTo(LAKE.t_schedule_stop_times).append()
+    return out.count()
+
+
+def read_agency_timezone(spark: SparkSession, zip_path: str) -> Optional[str]:
+    """agency_timezone from agency.txt.
+
+    Hardcoding 'America/New_York' would work until the day this repo is
+    pointed at a different agency, and then every on-time number would be
+    silently wrong by a whole number of hours.
+    """
+    df = read_gtfs_table(spark, zip_path, "agency")
+    if df is None or "agency_timezone" not in df.columns:
+        return None
+    row = df.select("agency_timezone").filter(F.col("agency_timezone").isNotNull()).first()
+    return row["agency_timezone"] if row else None
+
+
+def register_release(spark: SparkSession, rel: FeedRelease, sha: str, counts: Dict[str, int],
+                     agency_timezone: Optional[str] = None) -> None:
     spark.sql(f"DELETE FROM {LAKE.t_feed_versions} "
               f"WHERE feed_version = {sql_str(rel.feed_version)}")
     row = spark.createDataFrame(
-        [(rel.feed_version, rel.start_date, rel.end_date, rel.url, datetime.utcnow(),
-          counts.get("routes", 0), counts.get("stops", 0), counts.get("trips", 0), sha)],
+        [(rel.feed_version, rel.start_date, rel.end_date, rel.url, agency_timezone,
+          datetime.utcnow(), counts.get("routes", 0), counts.get("stops", 0),
+          counts.get("trips", 0), sha)],
         "feed_version string, feed_start_date date, feed_end_date date, archive_url string, "
-        "loaded_at timestamp, n_routes bigint, n_stops bigint, n_trips bigint, source_sha256 string",
+        "agency_timezone string, loaded_at timestamp, n_routes bigint, n_stops bigint, "
+        "n_trips bigint, source_sha256 string",
     )
-    row.writeTo(LAKE.t_feed_versions).append()
+    align_to_table(spark, row, LAKE.t_feed_versions).writeTo(LAKE.t_feed_versions).append()
 
 
 def already_loaded(spark: SparkSession, feed_version: str) -> bool:
@@ -299,7 +389,8 @@ def already_loaded(spark: SparkSession, feed_version: str) -> bool:
     ).count() > 0
 
 
-def load_release(spark: SparkSession, rel: FeedRelease, force: bool) -> None:
+def load_release(spark: SparkSession, rel: FeedRelease, force: bool,
+                 skip_stop_times: bool = False) -> None:
     if not force and already_loaded(spark, rel.feed_version):
         log.info("release %s already loaded — skipping", rel.start_date)
         return
@@ -322,7 +413,11 @@ def load_release(spark: SparkSession, rel: FeedRelease, force: bool) -> None:
         )
         staged.unpersist()
 
-    register_release(spark, rel, sha, counts)
+    if not skip_stop_times:
+        n = load_stop_times(spark, path, rel)
+        log.info("  %-7s %6d rows | snapshot for this release", "sched", n)
+
+    register_release(spark, rel, sha, counts, read_agency_timezone(spark, path))
 
 
 def main() -> int:
@@ -330,10 +425,23 @@ def main() -> int:
     ap.add_argument("--versions", type=int, default=3,
                     help="how many recent archived releases to load, oldest first")
     ap.add_argument("--force", action="store_true", help="reload even if already registered")
+    ap.add_argument("--rebuild", action="store_true",
+                    help="truncate the dimensions first. Replaying releases onto existing "
+                         "history applies them out of order and invents versions; a clean "
+                         "rebuild is the only way to get reproducible SCD2 history.")
+    ap.add_argument("--skip-stop-times", action="store_true",
+                    help="skip the 2M-row timetable (faster; disables on-time performance)")
     args = ap.parse_args()
 
     spark = build_spark("static_gtfs_loader", shuffle_partitions=8)
     ensure_namespaces(spark, "silver")
+
+    if args.rebuild:
+        for spec in SPECS.values():
+            spark.sql(f"DELETE FROM {spec.table} WHERE true")
+        spark.sql(f"DELETE FROM {LAKE.t_feed_versions} WHERE true")
+        spark.sql(f"DELETE FROM {LAKE.t_schedule_stop_times} WHERE true")
+        log.info("dimensions truncated for clean rebuild")
 
     releases = discover_releases(args.versions)
     if not releases:
@@ -341,7 +449,7 @@ def main() -> int:
         return 1
 
     for rel in releases:
-        load_release(spark, rel, args.force)
+        load_release(spark, rel, args.force or args.rebuild, args.skip_stop_times)
 
     log.info("── dimension summary ──")
     for spec in SPECS.values():

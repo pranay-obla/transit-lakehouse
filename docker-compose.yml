@@ -178,6 +178,7 @@ services:
       SPARK_LOCAL_DIRS: /tmp/spark-local
     volumes:
       - .:/opt/app
+      - ./conf/spark/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
       - spark-checkpoints:/opt/checkpoints
       - spark-local:/tmp/spark-local
       - gtfs-cache:/opt/gtfs_cache

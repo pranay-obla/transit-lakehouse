@@ -195,7 +195,15 @@ CREATE TABLE IF NOT EXISTS {LAKE.t_silver_vp} (
     ingest_ts               TIMESTAMP,
     kafka_partition         INT,
     kafka_offset            BIGINT,
-    processed_at            TIMESTAMP
+    processed_at            TIMESTAMP,
+
+    -- Hash of every meaningful column, excluding processed_at. The MERGE
+    -- compares it and skips rows whose content is unchanged, so replaying
+    -- a partition rewrites zero files instead of rewriting every file with
+    -- identical content and a new processed_at. That is what makes the
+    -- idempotency claim checkable at the storage layer, not just the
+    -- row-count layer.
+    content_hash            STRING
 )
 USING iceberg
 PARTITIONED BY (days(event_timestamp))
@@ -295,6 +303,9 @@ CREATE TABLE IF NOT EXISTS {LAKE.t_feed_versions} (
     feed_start_date     DATE,
     feed_end_date       DATE,
     archive_url         STRING,
+    -- From agency.txt. GTFS scheduled times are local clock times, so
+    -- turning one into an instant is impossible without this.
+    agency_timezone     STRING,
     loaded_at           TIMESTAMP,
     n_routes            BIGINT,
     n_stops             BIGINT,
@@ -387,6 +398,40 @@ TBLPROPERTIES ({_V2}, {_MOR})
 """)
 
 # ── ops ─────────────────────────────────────────────────────────────────
+ddl("silver.schedule_stop_times", f"""
+CREATE TABLE IF NOT EXISTS {LAKE.t_schedule_stop_times} (
+    feed_version        STRING NOT NULL,
+    valid_from          DATE   NOT NULL,
+    valid_to            DATE,
+
+    trip_id             STRING NOT NULL,
+    stop_id             STRING,
+    stop_sequence       INT,
+
+    -- GTFS times legitimately exceed 24:00:00 for trips running past
+    -- midnight ("25:30:00" is 1:30am on the *next* calendar day, still
+    -- part of the previous service day). Storing seconds-since-service-
+    -- day-start keeps that arithmetic correct; the raw string is kept
+    -- so the transformation stays auditable.
+    arrival_time_raw    STRING,
+    departure_time_raw  STRING,
+    arrival_seconds     INT,
+    departure_seconds   INT,
+
+    stop_headsign       STRING,
+    pickup_type         INT,
+    drop_off_type       INT,
+    timepoint           INT,
+    loaded_at           TIMESTAMP
+)
+USING iceberg
+PARTITIONED BY (feed_version)
+TBLPROPERTIES ({_V2},
+  'write.parquet.compression-codec' = 'zstd',
+  'comment' = 'Per-release snapshot of the scheduled timetable. Not row-versioned: 2M rows per release makes Type 2 disproportionate, and the release validity window already answers "which schedule was in force".'
+)
+""")
+
 ddl("ops.quality_runs", f"""
 CREATE TABLE IF NOT EXISTS {LAKE.t_quality_runs} (
     run_id              STRING,

@@ -256,9 +256,25 @@ def write_late(spark: SparkSession, late: DataFrame) -> int:
     return n
 
 
+# Columns excluded from the content hash: processed_at is the time we
+# happened to run, and ingest/kafka provenance identifies the delivery,
+# not the fact being recorded. Two deliveries of the same vehicle report
+# are the same fact.
+_HASH_EXCLUDED = {"processed_at", "content_hash", "ingest_ts", "kafka_partition", "kafka_offset"}
+
+
+def add_content_hash(spark: SparkSession, df: DataFrame) -> DataFrame:
+    cols = sorted(
+        c for c in (f.name for f in spark.table(LAKE.t_silver_vp).schema.fields)
+        if c not in _HASH_EXCLUDED
+    )
+    expr = F.concat_ws("\u001f", *[F.coalesce(F.col(c).cast("string"), F.lit("\u0000")) for c in cols])
+    return df.withColumn("content_hash", F.sha2(expr, 256))
+
+
 def merge_silver(spark: SparkSession, enriched: DataFrame) -> None:
     """Idempotent upsert keyed on (vehicle_id, event_timestamp)."""
-    final = enriched.withColumn("processed_at", F.current_timestamp())
+    final = add_content_hash(spark, enriched).withColumn("processed_at", F.current_timestamp())
     staged = align_to_table(spark, final, LAKE.t_silver_vp)
     staged.createOrReplaceTempView("silver_stage")
 
@@ -277,7 +293,7 @@ def merge_silver(spark: SparkSession, enriched: DataFrame) -> None:
            ON t.vehicle_id      = s.vehicle_id
           AND t.event_timestamp = s.event_timestamp
           AND t.event_timestamp BETWEEN TIMESTAMP '{lo}' AND TIMESTAMP '{hi}'
-        WHEN MATCHED THEN UPDATE SET *
+        WHEN MATCHED AND t.content_hash <> s.content_hash THEN UPDATE SET *
         WHEN NOT MATCHED THEN INSERT *
     """)
 

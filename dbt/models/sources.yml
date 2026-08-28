@@ -1,0 +1,32 @@
+version: 2
+
+sources:
+  - name: silver
+    catalog: lakehouse
+    schema: silver
+    description: >
+      Deduplicated, quality-flagged events joined to the schedule version
+      in force on the event's own service date.
+    tables:
+      - name: vehicle_positions
+        description: One row per (vehicle_id, event_timestamp).
+        columns:
+          - name: vehicle_id
+            tests: [not_null]
+          - name: event_timestamp
+            tests: [not_null]
+          - name: is_gps_outlier
+            description: Flagged, never dropped. Gold decides what to exclude.
+      - name: late_events
+        description: Events whose arrival lag exceeded the watermark.
+      - name: dim_routes
+      - name: dim_stops
+      - name: dim_trips
+      - name: schedule_stop_times
+      - name: gtfs_feed_versions
+  - name: ops
+    catalog: lakehouse
+    schema: ops
+    tables:
+      - name: quality_runs
+      - name: compaction_log

@@ -83,6 +83,8 @@ class LakeConfig:
     @property
     def t_dim_trips(self) -> str: return f"{self.catalog}.silver.dim_trips"
     @property
+    def t_schedule_stop_times(self) -> str: return f"{self.catalog}.silver.schedule_stop_times"
+    @property
     def t_feed_versions(self) -> str: return f"{self.catalog}.silver.gtfs_feed_versions"
     @property
     def t_quality_runs(self) -> str: return f"{self.catalog}.ops.quality_runs"

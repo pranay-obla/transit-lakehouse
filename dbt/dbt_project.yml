@@ -1,0 +1,33 @@
+name: transit_lakehouse
+version: "1.0.0"
+config-version: 2
+profile: transit_lakehouse
+
+model-paths:   ["models"]
+test-paths:    ["tests"]
+macro-paths:   ["macros"]
+target-path:   "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Gold excludes GPS outliers from movement metrics but still reports how
+  # many it excluded. Flip to false to see the unfiltered numbers.
+  exclude_gps_outliers: true
+  # Standard transit on-time definition: not more than 1 minute early,
+  # not more than 5 minutes late.
+  on_time_early_seconds: -60
+  on_time_late_seconds: 300
+  # A headway below this fraction of the local median counts as bunching.
+  bunching_ratio: 0.25
+  # Only used if agency.txt somehow lacked a timezone; the real value is
+  # read from the feed and stored in silver.gtfs_feed_versions.
+  fallback_agency_timezone: "America/New_York"
+
+models:
+  transit_lakehouse:
+    +materialized: table
+    staging:
+      +materialized: view
+      +schema: staging
+    gold:
+      +schema: gold

@@ -1,0 +1,54 @@
+version: 2
+
+models:
+  - name: gold_on_time_performance
+    description: >
+      OTP by route/direction/hour, measured against the schedule release
+      in force on the trip's own service date.
+    columns:
+      - name: route_id
+        tests: [not_null]
+      - name: on_time_pct
+        tests:
+          - accepted_range:
+              min_value: 0
+              max_value: 100
+      - name: observed_arrivals
+        tests: [not_null]
+
+  - name: gold_headway_adherence
+    columns:
+      - name: route_id
+        tests: [not_null]
+      - name: avg_headway_seconds
+        description: Must be positive; a non-positive headway means the arrival ordering broke.
+      - name: observed_headways
+        tests: [not_null]
+
+  - name: gold_bunching
+    columns:
+      - name: headway_ratio
+        description: headway / local median. Below the bunching threshold means bunched.
+      - name: is_bunched
+        tests: [not_null]
+
+  - name: gold_dwell_times
+    columns:
+      - name: stop_id
+        tests: [not_null]
+      - name: stop_visits
+        tests: [not_null]
+
+  - name: gold_route_hourly
+    columns:
+      - name: route_id
+        tests: [not_null]
+      - name: pings
+        tests: [not_null]
+
+  - name: gold_data_quality_daily
+    columns:
+      - name: service_date
+        tests: [not_null, unique]
+      - name: total_events
+        tests: [not_null]
