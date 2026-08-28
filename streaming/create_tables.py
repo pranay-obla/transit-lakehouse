@@ -178,7 +178,7 @@ CREATE TABLE IF NOT EXISTS {LAKE.t_silver_vp} (
     stop_name               STRING,
     stop_lat                DOUBLE,
     stop_lon                DOUBLE,
-    dim_feed_version        STRING      COMMENT 'which static feed the join resolved against',
+    dim_feed_version        STRING      COMMENT 'static release that INTRODUCED the matched dimension version (not necessarily the one in force on the event date)',
     trip_in_schedule        BOOLEAN     COMMENT 'false for ADDED/shuttle trips absent from static GTFS',
 
     -- quality flags. Nothing here is dropped; it is labelled.

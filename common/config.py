@@ -96,6 +96,9 @@ class PipelineConfig:
     watermark_minutes: int = field(default_factory=lambda: _i("WATERMARK_MINUTES", 10))
     max_null_trip_id_pct: float = field(default_factory=lambda: _f("QUALITY_MAX_NULL_TRIP_ID_PCT", 5.0))
     max_stale_pct: float = field(default_factory=lambda: _f("QUALITY_MAX_STALE_PCT", 25.0))
+    # A vehicle report older than this when the feed published it is
+    # stale. Measured p50=9s, p95=64s, max=1321s on the live feed.
+    stale_threshold_seconds: int = field(default_factory=lambda: _i("STALE_THRESHOLD_SECONDS", 120))
     # A vehicle that implies >45 m/s (~100 mph) between consecutive pings has
     # either drifted or teleported. Flagged, never dropped — see README.
     gps_max_implied_speed_mps: float = field(default_factory=lambda: _f("GPS_MAX_IMPLIED_SPEED_MPS", 45.0))
