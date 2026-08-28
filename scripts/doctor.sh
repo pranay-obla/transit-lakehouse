@@ -67,6 +67,19 @@ case "$PWD" in
   *) ok "repo location" "not in a synced folder" ;;
 esac
 
+# ── host port conflicts ─────────────────────────────────────────────────
+# A bind failure surfaces as "Created" containers with no logs, which is
+# a genuinely confusing way to learn that AirPlay owns port 5000.
+busy=""
+for p in 8080 8501 9000 9001 19092 19120 5010 3070; do
+  if lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then busy="$busy $p"; fi
+done
+if [ -n "$busy" ]; then
+  warn "host ports" "in use:$busy — stop the owner or remap in docker-compose.yml"
+else
+  ok "host ports" "none of the published ports are taken"
+fi
+
 # ── upstream feed ───────────────────────────────────────────────────────
 if [ -f .env ]; then
   # shellcheck disable=SC1091

@@ -327,8 +327,11 @@ services:
       POSTGRES_USER: marquez
       POSTGRES_PASSWORD: marquez
     ports:
-      - "5000:5000"
-      - "5001:5001"
+      # 5000 on the host is taken by AirPlay Receiver on macOS, and 5001
+      # by the same service. The container ports stay 5000/5001, so
+      # OPENLINEAGE_URL (http://marquez:5000) is unaffected.
+      - "5010:5000"
+      - "5011:5001"
     deploy:
       resources:
         limits: { memory: 600M }
