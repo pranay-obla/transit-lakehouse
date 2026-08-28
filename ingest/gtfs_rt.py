@@ -14,9 +14,16 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from google.transit import gtfs_realtime_pb2 as pb
 
-# Wire schema version of the JSON envelope. Bumped when the decoder starts
-# emitting new fields; see docs/schema-evolution.md.
-SCHEMA_VERSION = 1
+# Wire schema version of the JSON envelope. v2 adds multi_carriage_details.
+# The producer stamps whichever version matches what it actually emitted,
+# so bronze can always tell which shape a row was written with -- without
+# that, "why is this column null?" is unanswerable after the fact.
+SCHEMA_VERSION_V1 = 1
+SCHEMA_VERSION_V2 = 2
+
+
+def schema_version(include_carriage_details: bool) -> int:
+    return SCHEMA_VERSION_V2 if include_carriage_details else SCHEMA_VERSION_V1
 
 # GTFS-RT enum -> label. Storing labels rather than ints keeps bronze
 # readable and survives enum renumbering in future spec revisions.

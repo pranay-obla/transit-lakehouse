@@ -97,11 +97,11 @@ seed: ## load static GTFS as SCD2 dimensions (VERSIONS=3 for history)
 .PHONY: stream stream-bronze stream-silver
 stream: produce stream-bronze stream-silver ## run producer + both streaming jobs
 
-stream-bronze: ## kafka -> bronze (append-only)
-	$(SPARK_EXEC) -d $(SPARK_SUBMIT) /opt/app/streaming/bronze_ingest.py
+stream-bronze: ## kafka -> bronze (append-only); ARGS='--schema-v2' etc
+	$(SPARK_EXEC) -d $(SPARK_SUBMIT) /opt/app/streaming/bronze_ingest.py $(ARGS)
 
 stream-silver: ## bronze -> silver (dedup, watermark, SCD2 join)
-	$(SPARK_EXEC) -d $(SPARK_SUBMIT) /opt/app/streaming/silver_dedup_join.py
+	$(SPARK_EXEC) -d $(SPARK_SUBMIT) /opt/app/streaming/silver_dedup_join.py $(ARGS)
 
 # ── backfill / correctness proofs ───────────────────────────────────────
 .PHONY: backfill
@@ -115,7 +115,16 @@ prove-idempotent: ## run the backfill twice and diff silver; DATE=YYYY-MM-DD
 # ── quality ─────────────────────────────────────────────────────────────
 .PHONY: quality
 quality: ## run the bronze->silver quality gate
-	$(SPARK_EXEC) $(SPARK_SUBMIT) /opt/app/quality/gate.py --date $(DATE)
+	$(SPARK_EXEC) $(SPARK_SUBMIT) /opt/app/quality/gate.py --date $(DATE) $(ARGS)
+
+.PHONY: quality-drill
+quality-drill: ## force a quarantine to prove the failure path works
+	$(SPARK_EXEC) $(SPARK_SUBMIT) /opt/app/quality/gate.py --date $(DATE) \
+	  --simulate-degradation trip_id:0.4
+
+.PHONY: prove-scd2
+prove-scd2: ## show a past date resolving to the past schedule version
+	$(SPARK_EXEC) $(SPARK_SUBMIT) /opt/app/streaming/prove_scd2.py
 
 .PHONY: soda
 soda: ## run the declarative soda suite over trino

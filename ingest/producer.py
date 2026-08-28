@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import signal
 import sys
 import threading
@@ -28,10 +29,10 @@ from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_excep
 
 from common.config import GTFS, KAFKA
 from ingest.gtfs_rt import (
-    SCHEMA_VERSION,
     decode_trip_updates,
     decode_vehicle_positions,
     parse_feed,
+    schema_version,
 )
 
 logging.basicConfig(
@@ -43,9 +44,11 @@ log = logging.getLogger("producer")
 
 _shutdown = threading.Event()
 
-# Set to true to emit the MBTA multi-carriage extension. Left off for the
-# v1 schema; flipping it on is step 1 of the schema-evolution walkthrough.
-INCLUDE_CARRIAGE_DETAILS = False
+# Emit the MBTA multi-carriage extension? Off for the v1 schema. Flipping
+# INCLUDE_CARRIAGE_DETAILS=true in .env is step 1 of the schema-evolution
+# walkthrough (docs/schema-evolution.md) -- a config change, not a code
+# change, because that is what it would be in production.
+INCLUDE_CARRIAGE_DETAILS = os.getenv("INCLUDE_CARRIAGE_DETAILS", "false").lower() == "true"
 
 
 # ── kafka ───────────────────────────────────────────────────────────────
@@ -171,7 +174,8 @@ class FeedPoller:
                 self._last_seen[key] = ev_ts
 
             envelope = {
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": schema_version(
+                    INCLUDE_CARRIAGE_DETAILS and self.name == "vehicle_positions"),
                 "feed": self.name,
                 "agency": GTFS.agency,
                 # producer wall clock — what bronze partitions on
