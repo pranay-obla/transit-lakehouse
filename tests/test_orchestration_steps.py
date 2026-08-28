@@ -82,3 +82,15 @@ def test_commands_are_fully_formed():
             assert cmd[0].endswith("spark-submit")
         assert not any(re.search(r"\{\{.*\}\}", c) for c in cmd), \
             f"{step.key} left an untemplated placeholder: {cmd}"
+
+
+def test_scd2_closeout_is_guarded_against_inverted_windows():
+    """The close-out must never stamp valid_to before valid_from.
+
+    Applying a release onto a dimension already holding a newer version
+    (which --force does) produced 1,953 inverted windows before this
+    guard existed.
+    """
+    src = (REPO / "ingest" / "static_gtfs_loader.py").read_text()
+    assert "t.valid_from < DATE" in src, "MERGE close-out is missing its valid_from guard"
+    assert "AND valid_from < DATE" in src, "UPDATE close-out is missing its valid_from guard"

@@ -43,11 +43,18 @@ fi
 
 # ── disk ────────────────────────────────────────────────────────────────
 free_gib=$(df -g / 2>/dev/null | awk 'NR==2{print $4}')
+# The ~8 GiB of images only need downloading once. Requiring headroom for
+# them on a machine that already has them built turns a healthy stack into
+# a hard failure, so the threshold depends on whether the build is done.
+built=0
+docker image inspect transit-lakehouse/spark:"${SPARK_VERSION:-3.5.9}" >/dev/null 2>&1 && built=1
 if [ -n "${free_gib:-}" ]; then
-  if [ "$free_gib" -lt 12 ]; then
-    bad "free disk" "${free_gib} GiB — images alone need ~8 GiB"
-  elif [ "$free_gib" -lt 25 ]; then
-    warn "free disk" "${free_gib} GiB — fine to start, but cap runtime or run 'make compact' regularly"
+  if [ "$built" -eq 0 ] && [ "$free_gib" -lt 12 ]; then
+    bad "free disk" "${free_gib} GiB — the images still to pull need ~8 GiB"
+  elif [ "$free_gib" -lt 5 ]; then
+    bad "free disk" "${free_gib} GiB — too low to write new Iceberg snapshots safely"
+  elif [ "$free_gib" -lt 20 ]; then
+    warn "free disk" "${free_gib} GiB — run 'make compact' regularly, and 'make clean' to drop volumes"
   else
     ok "free disk" "${free_gib} GiB"
   fi
@@ -70,14 +77,22 @@ esac
 # ── host port conflicts ─────────────────────────────────────────────────
 # A bind failure surfaces as "Created" containers with no logs, which is
 # a genuinely confusing way to learn that AirPlay owns port 5000.
+# Ports held by this project's own running containers are not conflicts;
+# without excluding them, doctor reports a conflict on every port the
+# moment the stack is up, which is exactly when people run it.
+ours=$(docker compose ps -q 2>/dev/null | xargs -r docker inspect \
+        --format '{{range $p, $c := .NetworkSettings.Ports}}{{range $c}}{{.HostPort}} {{end}}{{end}}' \
+        2>/dev/null | tr ' ' '\n' | sort -u)
 busy=""
-for p in 8080 8501 9000 9001 19092 19120 5010 3070; do
-  if lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then busy="$busy $p"; fi
+for p in 8080 8501 9000 9001 19092 19120 5010 3070 8081; do
+  if lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "$ours" | grep -qx "$p" || busy="$busy $p"
+  fi
 done
 if [ -n "$busy" ]; then
-  warn "host ports" "in use:$busy — stop the owner or remap in docker-compose.yml"
+  warn "host ports" "held by something else:$busy — stop the owner or remap in docker-compose.yml"
 else
-  ok "host ports" "none of the published ports are taken"
+  ok "host ports" "no conflicts (ports held by this stack are fine)"
 fi
 
 # ── upstream feed ───────────────────────────────────────────────────────

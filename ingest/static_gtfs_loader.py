@@ -270,11 +270,20 @@ def apply_scd2(spark: SparkSession, staged: DataFrame, spec: DimSpec, rel: FeedR
     """).collect()[0]["n"]
 
     # ── step 1: close out rows whose attributes changed ─────────────────
+    #
+    # The `t.valid_from < DATE '<start>'` guard is load-bearing. Applying a
+    # release onto a dimension that already holds a NEWER version -- which
+    # --force does, and which any out-of-order replay does -- would
+    # otherwise stamp valid_to earlier than that row's own valid_from and
+    # create a window that was never valid. That produced 1,953 inverted
+    # windows before the guard existed, caught by
+    # dbt/tests/assert_scd2_windows_not_inverted.sql.
     spark.sql(f"""
         MERGE INTO {tbl} t
         USING {view} s
           ON t.{key} = s.{key} AND t.is_current = true
-        WHEN MATCHED AND t.row_hash <> s.row_hash THEN UPDATE SET
+        WHEN MATCHED AND t.row_hash <> s.row_hash
+                     AND t.valid_from < DATE '{rel.start_date}' THEN UPDATE SET
             t.valid_to   = DATE '{closed_on}',
             t.is_current = false
     """)
@@ -284,6 +293,7 @@ def apply_scd2(spark: SparkSession, staged: DataFrame, spec: DimSpec, rel: FeedR
         UPDATE {tbl}
         SET valid_to = DATE '{closed_on}', is_current = false
         WHERE is_current
+          AND valid_from < DATE '{rel.start_date}'
           AND {key} NOT IN (SELECT {key} FROM {view})
     """)
 
