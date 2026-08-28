@@ -6,3 +6,7 @@ boto3==1.43.82
 openlineage-python==1.52.0
 python-dotenv==1.2.3
 tenacity==9.1.4
+
+# Tests run inside this image because they need both pyspark and the
+# GTFS decoder; keeping them here avoids a fourth image.
+pytest==8.4.2

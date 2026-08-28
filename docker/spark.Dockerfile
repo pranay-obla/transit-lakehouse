@@ -42,6 +42,10 @@ RUN pip install --no-cache-dir -r /tmp/requirements-spark.txt
 RUN mkdir -p /opt/checkpoints /tmp/spark-local /opt/gtfs_cache \
  && chmod -R 777 /opt/checkpoints /tmp/spark-local /opt/gtfs_cache
 
-ENV PYTHONPATH=/opt/app
+# pyspark ships inside the Spark distribution rather than as a pip
+# package in this image, so plain `python3 -m pytest` cannot import it
+# unless the distribution's python dirs are on the path. Without this the
+# Spark-dependent tests silently skip instead of failing.
+ENV PYTHONPATH=/opt/app:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
 WORKDIR /opt/app
 USER spark

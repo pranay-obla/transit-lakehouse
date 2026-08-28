@@ -174,7 +174,10 @@ services:
     env_file: .env
     environment:
       <<: *aws-env
-      PYTHONPATH: /opt/app
+      # pyspark lives in the Spark distribution, not site-packages. Without
+      # its dirs here, `python3 -m pytest` cannot import it and the
+      # Spark-dependent tests skip instead of running.
+      PYTHONPATH: /opt/app:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
       SPARK_LOCAL_DIRS: /tmp/spark-local
     volumes:
       - .:/opt/app

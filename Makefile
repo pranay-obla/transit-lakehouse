@@ -157,9 +157,9 @@ evolve: ## add the multi-carriage field end-to-end and prove old data reads
 .PHONY: test test-unit lint
 test: test-unit dbt-test ## unit + dbt tests
 test-unit: ## pytest (decoder, SCD2, GPS rules, dedup)
-	$(PY_EXEC) python -m pytest /opt/app/tests -q
+	$(SPARK_EXEC) python3 -m pytest /opt/app/tests -q
 lint:
-	$(PY_EXEC) python -m ruff check /opt/app
+	$(PY_EXEC) python -m ruff check /opt/app --exclude dbt
 
 # ── sql shell ───────────────────────────────────────────────────────────
 .PHONY: sql
