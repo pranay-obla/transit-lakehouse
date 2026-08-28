@@ -1,0 +1,14 @@
+# Local-run config. Concurrency is capped at 1 because this box cannot
+# run two Spark drivers at once inside a 2.6 GB container.
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 1
+
+run_launcher:
+  module: dagster.core.launcher
+  class: DefaultRunLauncher
+
+telemetry:
+  enabled: false

@@ -344,8 +344,107 @@ services:
       resources:
         limits: { memory: 400M }
 
+  # ── orchestration: dagster (profile: orchestration) ─────────────────────
+  dagster:
+    build:
+      context: .
+      dockerfile: docker/dagster.Dockerfile
+    image: transit-lakehouse/dagster:latest
+    container_name: dagster
+    profiles: ["orchestration"]
+    depends_on:
+      nessie: { condition: service_healthy }
+    env_file: .env
+    environment:
+      <<: *aws-env
+      PYTHONPATH: /opt/app
+      DAGSTER_HOME: /opt/dagster_home
+    volumes:
+      - .:/opt/app
+      - ./conf/spark/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
+      - ./orchestration/dagster.yaml:/opt/dagster_home/dagster.yaml:ro
+      - dagster-home:/opt/dagster_home/storage
+      - gtfs-cache:/opt/gtfs_cache
+      - spark-checkpoints:/opt/checkpoints
+      # dbt/soda steps run in the transform container
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /opt/app
+    command: >
+      dagster-webserver -h 0.0.0.0 -p 3070
+      -m orchestration.transit_lakehouse.definitions
+    ports:
+      - "3070:3070"
+    deploy:
+      resources:
+        limits: { memory: 2600M }
+
+  dagster-daemon:
+    image: transit-lakehouse/dagster:latest
+    container_name: dagster-daemon
+    profiles: ["orchestration"]
+    depends_on: [dagster]
+    env_file: .env
+    environment:
+      <<: *aws-env
+      PYTHONPATH: /opt/app
+      DAGSTER_HOME: /opt/dagster_home
+    volumes:
+      - .:/opt/app
+      - ./orchestration/dagster.yaml:/opt/dagster_home/dagster.yaml:ro
+      - dagster-home:/opt/dagster_home/storage
+      - gtfs-cache:/opt/gtfs_cache
+      - spark-checkpoints:/opt/checkpoints
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /opt/app
+    command: dagster-daemon run -m orchestration.transit_lakehouse.definitions
+    deploy:
+      resources:
+        limits: { memory: 700M }
+
+  # ── orchestration: airflow (profile: airflow) ───────────────────────────
+  # Same graph, generated from orchestration/steps.py. Standalone mode is
+  # deliberate: a full webserver/scheduler/worker/postgres split does not
+  # fit alongside the rest of the stack in 7.7 GB.
+  airflow:
+    image: apache/airflow:2.10.4-python3.11
+    container_name: airflow
+    profiles: ["airflow"]
+    user: "0:0"
+    env_file: .env
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # SequentialExecutor, not LocalExecutor: LocalExecutor refuses to run
+      # on SQLite, and running one task at a time is the correct behaviour
+      # here regardless -- the box supports exactly one Spark driver.
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/app/orchestration/airflow/dags
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow-db/airflow.db
+      AIRFLOW__CORE__PARALLELISM: "1"
+      _AIRFLOW_WWW_USER_USERNAME: admin
+      _AIRFLOW_WWW_USER_PASSWORD: admin
+      PYTHONPATH: /opt/app
+    volumes:
+      - .:/opt/app
+      - airflow-db:/opt/airflow-db
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /opt/app
+    entrypoint: >
+      /bin/bash -c "
+      pip install --quiet --no-cache-dir docker 2>/dev/null || true;
+      airflow db migrate &&
+      airflow users create --username admin --password admin
+        --firstname a --lastname b --role Admin --email a@b.c 2>/dev/null;
+      airflow standalone"
+    ports:
+      - "8081:8080"
+    deploy:
+      resources:
+        limits: { memory: 2000M }
+
 volumes:
   redpanda-data:
+  dagster-home:
+  airflow-db:
   minio-data:
   nessie-data:
   spark-checkpoints:
