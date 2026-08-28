@@ -16,9 +16,6 @@ from __future__ import annotations
 import argparse
 import logging
 import time
-from typing import Optional
-
-from pyspark.sql import functions as F
 
 from common.config import LAKE
 from streaming.lib.session import build_spark

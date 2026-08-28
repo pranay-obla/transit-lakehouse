@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 
-from pyspark.sql import functions as F
 
 from common.config import LAKE
 from streaming.lib.session import build_spark

@@ -158,8 +158,9 @@ evolve: ## add the multi-carriage field end-to-end and prove old data reads
 test: test-unit dbt-test ## unit + dbt tests
 test-unit: ## pytest (decoder, SCD2, GPS rules, dedup)
 	$(SPARK_EXEC) python3 -m pytest /opt/app/tests -q
-lint:
-	$(PY_EXEC) python -m ruff check /opt/app --exclude dbt
+lint: ## ruff (runs in a throwaway container; ruff is a dev-only dep)
+	docker run --rm -v "$$PWD":/w -w /w python:3.11-slim sh -c \
+	  "pip install -q ruff==0.14.4 && ruff check . --exclude dbt,.venv"
 
 # ── sql shell ───────────────────────────────────────────────────────────
 .PHONY: sql

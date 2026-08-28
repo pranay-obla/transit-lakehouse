@@ -14,7 +14,7 @@ without it.
 # the string "AssetExecutionContext", which fails Dagster's type check
 # with a message that confusingly names the very type you supplied.
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import List
 
 from dagster import (

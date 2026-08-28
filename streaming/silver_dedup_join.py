@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import argparse
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Optional
 
 from pyspark.sql import DataFrame, SparkSession

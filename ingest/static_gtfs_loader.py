@@ -35,12 +35,11 @@ import os
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, List, Optional
 
 import requests
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import StringType, StructField, StructType
 
 from common.config import GTFS, LAKE
 from streaming.lib.session import build_spark, ensure_namespaces

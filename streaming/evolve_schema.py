@@ -99,7 +99,7 @@ def main() -> int:
             COMMENT 'MBTA GTFS-RT extension: per-carriage occupancy'
         """)
     else:
-        print(f"     (already applied — showing the resulting state)")
+        print("     (already applied — showing the resulting state)")
     after = table_shape(spark, table)
     print(f"     after  columns={after['columns']}  data_files={after['data_files']}  "
           f"records={after['records']}  snapshots={after['snapshots']}")

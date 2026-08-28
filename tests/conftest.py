@@ -31,7 +31,7 @@ def spark():
     do not need a catalog -- and not wiring one keeps these tests
     runnable without MinIO or Nessie being up.
     """
-    pyspark = pytest.importorskip("pyspark")
+    pytest.importorskip("pyspark")
     from pyspark.sql import SparkSession
 
     s = (
