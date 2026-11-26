@@ -8,5 +8,10 @@ python-dotenv==1.2.3
 tenacity==9.1.4
 
 # Tests run inside this image because they need both pyspark and the
-# GTFS decoder; keeping them here avoids a fourth image.
+# GTFS decoder; keeping them here avoids a fourth image. The dashboard
+# test needs DuckDB and pandas for the same reason -- it queries the
+# committed Parquet snapshot exactly as the hosted dashboard does, and
+# `make test` should stay one command against one container.
 pytest==8.4.2
+duckdb==1.5.6
+pandas==2.3.3

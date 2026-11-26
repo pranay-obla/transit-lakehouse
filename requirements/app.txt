@@ -8,6 +8,10 @@ confluent-kafka==2.15.0
 boto3==1.43.82
 pyarrow==20.0.0
 pandas==2.3.3
+# Serves the committed Parquet snapshot in-process, so the dashboard
+# runs with no Trino. Pinned to the 1.x line for the same reason as
+# pandas above: 2.x is a new major and not worth the churn here.
+duckdb==1.5.6
 trino[sqlalchemy]==0.339.0
 openlineage-python==1.52.0
 streamlit==1.62.0

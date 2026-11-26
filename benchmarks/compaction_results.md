@@ -1,6 +1,6 @@
 # Compaction benchmark
 
-Generated 2026-08-28T04:28:11Z by
+Generated 2026-11-26T03:56:29Z by
 `make benchmark` (`benchmarks/compaction_benchmark.py`).
 
 ## What is being measured
@@ -20,21 +20,21 @@ dominated by planning and page-cache misses.
 
 | | data files | avg file size | total size | median query |
 |---|---:|---:|---:|---:|
-| before | 60 | 53.6 KB | 3.14 MB | **547.3 ms** |
-| after  | 1 | 1727.1 KB | 1.69 MB | **132.5 ms** |
+| before | 120 | 68.4 KB | 8.01 MB | **937.4 ms** |
+| after  | 2 | 2396.6 KB | 4.68 MB | **208.7 ms** |
 
-- **75.8%** lower median latency (4.13x)
-- 60 files compacted to 1
-  (60 rewritten, 1 added)
-  in 1099 ms
-- range before: 463.3–1036.1 ms · after: 123.3–150.7 ms
-- rows unchanged: 20,730 -> 20,730
+- **77.7%** lower median latency (4.49x)
+- 120 files compacted to 2
+  (120 rewritten, 2 added)
+  in 1131 ms
+- range before: 881.7–1876.2 ms · after: 199.6–236.0 ms
+- rows unchanged: 58,863 -> 58,863
 
 ## Why this is the number that matters
 
 The cost is per-file, not per-row: every data file means a footer read, a
-row-group scan and a task to schedule. At 20,730 rows the
-data itself is trivial; the 60 files are the entire
+row-group scan and a task to schedule. At 58,863 rows the
+data itself is trivial; the 120 files are the entire
 cost. This is why a lakehouse that works fine in week one is slow in
 month three, and why `rewrite_data_files` belongs on a schedule rather
 than in an incident postmortem.
@@ -49,30 +49,30 @@ files stay referenced until `expire_snapshots` runs, which is why
 {
   "before": {
     "phase": "before compaction",
-    "data_files": 60,
-    "records": 20730,
-    "total_mb": 3.14,
-    "avg_file_kb": 53.6,
-    "median_ms": 547.3,
-    "min_ms": 463.3,
-    "max_ms": 1036.1
+    "data_files": 120,
+    "records": 58863,
+    "total_mb": 8.01,
+    "avg_file_kb": 68.4,
+    "median_ms": 937.4,
+    "min_ms": 881.7,
+    "max_ms": 1876.2
   },
   "after": {
     "phase": "after compaction",
-    "data_files": 1,
-    "records": 20730,
-    "total_mb": 1.69,
-    "avg_file_kb": 1727.1,
-    "median_ms": 132.5,
-    "min_ms": 123.3,
-    "max_ms": 150.7
+    "data_files": 2,
+    "records": 58863,
+    "total_mb": 4.68,
+    "avg_file_kb": 2396.6,
+    "median_ms": 208.7,
+    "min_ms": 199.6,
+    "max_ms": 236.0
   },
   "compaction": {
     "table": "lakehouse.ops.bench_vehicle_positions",
     "operation": "rewrite_data_files",
-    "duration_ms": 1099,
-    "rewritten_data_files": 60,
-    "added_data_files": 1
+    "duration_ms": 1131,
+    "rewritten_data_files": 120,
+    "added_data_files": 2
   }
 }
 ```

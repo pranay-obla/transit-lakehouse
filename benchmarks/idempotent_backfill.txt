@@ -1,12 +1,16 @@
 idempotent backfill proof — lakehouse.silver.vehicle_positions for 2026-08-27
-  pass 1  rows=   25656  vehicles=  820  checksum=54694822034027   (9.8s)
-          snapshot 5343800397744311055  added_records=0  deleted_records=0
-  pass 2  rows=   25656  vehicles=  820  checksum=54694822034027   (3.6s)
-          snapshot 3535374508416242899  added_records=0  deleted_records=0
+
+  pass 1  rows=   25656  vehicles=  820  checksum=54694822034027   (9.9s)
+          snapshot 4106688565951746207  added_records=0  deleted_records=0
+  pass 2  rows=   25656  vehicles=  820  checksum=54694822034027   (4.4s)
+          snapshot 8887439076671196506  added_records=0  deleted_records=0
+
   checks
     [PASS] row count unchanged                    25656 -> 25656
     [PASS] content checksum unchanged             54694822034027 -> 54694822034027
     [PASS] second pass added no records           added_records=0
     [PASS] second pass deleted no records         deleted_records=0
     [PASS] both passes read the same bronze rows  29824 vs 29824
+
   IDEMPOTENT
+

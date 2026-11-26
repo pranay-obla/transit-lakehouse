@@ -1,101 +1,130 @@
-"""Streamlit dashboard over Trino.
+"""Streamlit dashboard over the lakehouse.
 
 Deliberately leads with data quality rather than burying it. Every
 operational number on this page is conditioned on how much of the feed
 was usable, and a dashboard that shows on-time percentage without showing
 that 5.6% of trips were not in the schedule is quietly lying.
+
+It runs against either backend (see ``serving/backends.py``): Trino over
+the live Iceberg tables when the stack is up, or DuckDB over the
+committed Parquet snapshot when it is not. The queries are the same
+either way — they live in ``serving/queries.py`` — and the banner at the
+top says which one answered.
 """
 from __future__ import annotations
-
-import os
-from datetime import date
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from trino.dbapi import connect
+
+from serving import backends, queries
 
 st.set_page_config(page_title="Transit Lakehouse", page_icon="🚊", layout="wide")
 
-TRINO_HOST = os.getenv("TRINO_HOST", "localhost")
-TRINO_PORT = int(os.getenv("TRINO_PORT", "8080"))
+# Streamlit's default metric row is cramped and its captions sit too far
+# from their values to read as pairs. This is the whole of the styling.
+st.markdown("""
+<style>
+  [data-testid="stMetricValue"] { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+  [data-testid="stMetricLabel"] p { font-size: 0.78rem; opacity: 0.75; }
+  .mode-live, .mode-snapshot {
+      display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px;
+      font-size: 0.74rem; font-weight: 600; letter-spacing: 0.03em;
+      border: 1px solid currentColor;
+  }
+  .mode-live     { color: #15803d; }
+  .mode-snapshot { color: #b45309; }
+</style>
+""", unsafe_allow_html=True)
 
 
 @st.cache_resource
-def _conn():
-    return connect(host=TRINO_HOST, port=TRINO_PORT, user="dashboard", catalog="lakehouse")
+def backend() -> backends.Backend:
+    return backends.resolve()
 
 
-@st.cache_data(ttl=60)
-def q(sql: str) -> pd.DataFrame:
-    cur = _conn().cursor()
-    cur.execute(sql)
-    rows = cur.fetchall()
-    cols = [d[0] for d in cur.description]
-    return pd.DataFrame(rows, columns=cols)
+@st.cache_data(ttl=60, show_spinner=False)
+def run(name: str) -> pd.DataFrame:
+    """Run a named query from serving.queries.
+
+    Keyed by name rather than by the query object so the cache survives a
+    rerun, and so the SQL stays in exactly one place.
+    """
+    return backend().frame(getattr(queries, name))
 
 
-def safe(sql: str) -> pd.DataFrame:
-    """Return an empty frame instead of a traceback for a table that has
-    not been built yet -- a reviewer running this before `make dbt`
-    should see an empty panel, not a stack trace."""
+def safe(name: str) -> pd.DataFrame:
+    """Empty frame instead of a traceback for a table not built yet.
+
+    A reviewer running this before `make dbt` should see an empty panel,
+    not a stack trace.
+    """
     try:
-        return q(sql)
+        return run(name)
     except Exception as exc:  # noqa: BLE001
-        st.caption(f"not available yet — {str(exc)[:160]}")
+        st.caption(f"not available — {str(exc)[:200]}")
         return pd.DataFrame()
 
 
+# ── header ──────────────────────────────────────────────────────────────
+try:
+    be = backend()
+except RuntimeError as exc:
+    st.title("🚊 Transit Lakehouse")
+    st.error(str(exc))
+    st.stop()
+
 st.title("🚊 Transit Lakehouse")
-st.caption(
-    "MBTA GTFS-realtime → Redpanda → Spark Structured Streaming → Iceberg on MinIO → Trino. "
-    "Every figure below is computed from the medallion tables, not from the live feed."
-)
 
-# ── pipeline health ─────────────────────────────────────────────────────
+head_l, head_r = st.columns([5, 2])
+with head_l:
+    st.caption(
+        "MBTA GTFS-realtime → Redpanda → Spark Structured Streaming → Iceberg on MinIO "
+        "→ Trino. Every figure below is computed from the medallion tables, not from "
+        "the live feed."
+    )
+with head_r:
+    if be.kind == "live":
+        st.markdown('<span class="mode-live">LIVE</span>', unsafe_allow_html=True)
+        st.caption(be.label)
+    else:
+        m = be.manifest
+        st.markdown('<span class="mode-snapshot">FROZEN SNAPSHOT</span>', unsafe_allow_html=True)
+        st.caption(
+            f"exported {m.get('exported_at', '?')} · "
+            f"service dates {' → '.join(m.get('service_dates', []))} · "
+            f"{m.get('total_kb', 0):.0f} KB of Parquet, queried by DuckDB"
+        )
+
+if be.kind == "snapshot":
+    st.info(
+        "**This is a frozen export, not a live feed.** The full pipeline needs "
+        "Redpanda, Spark, MinIO, Nessie and Trino — about 7 GB of containers — so "
+        "the deployed copy serves a committed Parquet snapshot of the same gold "
+        "tables through DuckDB. The SQL is identical; only the engine underneath "
+        "it changed. `make up` runs the real thing.",
+        icon="❄️",
+    )
+
+# ── pipeline ────────────────────────────────────────────────────────────
 st.header("Pipeline")
-
-# ORDER BY is not decorative here: a bare UNION ALL returns rows in
-# whatever order the engine likes, which scrambled the tiles and put two
-# tables both labelled "vehicle_positions" in random positions.
-counts = safe("""
-    SELECT * FROM (
-        SELECT 1 AS ord, 'bronze · vehicle_positions' AS tbl, count(*) AS rows
-          FROM lakehouse.bronze.vehicle_positions_raw
-        UNION ALL SELECT 2, 'bronze · trip_updates', count(*)
-          FROM lakehouse.bronze.trip_updates_raw
-        UNION ALL SELECT 3, 'silver · vehicle_positions', count(*)
-          FROM lakehouse.silver.vehicle_positions
-        UNION ALL SELECT 4, 'silver · stop_predictions', count(*)
-          FROM lakehouse.silver.trip_stop_predictions
-        UNION ALL SELECT 5, 'silver · late_events', count(*)
-          FROM lakehouse.silver.late_events
-        UNION ALL SELECT 6, 'silver · quarantine', count(*)
-          FROM lakehouse.silver.quarantine
-    ) ORDER BY ord
-""")
+counts = safe("LAYER_COUNTS")
 if not counts.empty:
     cols = st.columns(len(counts))
     for col, (_, r) in zip(cols, counts.iterrows()):
-        layer, name = r["tbl"].split(" · ")
-        col.metric(name, f"{int(r['rows']):,}")
-        col.caption(layer)
+        col.metric(r["tbl"], f"{int(r['row_count']):,}")
+        col.caption(r["layer"])
 
 # ── data quality first ──────────────────────────────────────────────────
 st.header("Data quality")
 st.caption(
-    "GPS outliers are flagged, never dropped. Trips absent from the static "
-    "schedule are overwhelmingly shuttles and ADDED trips, which is a real "
-    "property of the feed rather than a defect in the pipeline."
+    "GPS outliers are flagged, never dropped — gold decides what to exclude, in SQL "
+    "that stays visible. Trips absent from the static schedule are overwhelmingly "
+    "shuttles and ADDED trips, which is a real property of the feed rather than a "
+    "defect in the pipeline."
 )
 
-dq = safe("""
-    SELECT service_date, total_events, vehicles, routes,
-           gps_outlier_pct, stale_pct, off_schedule_pct,
-           late_events, late_event_pct, p95_arrival_lag_seconds
-    FROM lakehouse.gold.gold_data_quality_daily
-    ORDER BY service_date DESC
-""")
+dq = safe("DATA_QUALITY_DAILY")
 if not dq.empty:
     latest = dq.iloc[0]
     c = st.columns(6)
@@ -105,29 +134,29 @@ if not dq.empty:
     c[3].metric("off-schedule trips", f"{float(latest['off_schedule_pct']):.2f}%")
     c[4].metric("late arrivals", f"{int(latest['late_events']):,}")
     c[5].metric("p95 arrival lag", f"{float(latest['p95_arrival_lag_seconds']):.0f}s")
+    st.caption(f"service date {latest['service_date']}")
     with st.expander("daily quality history"):
-        st.dataframe(dq, use_container_width=True, hide_index=True)
+        st.dataframe(dq, width="stretch", hide_index=True)
 
 # ── on-time performance ─────────────────────────────────────────────────
 st.header("On-time performance")
 st.caption(
-    "Measured against the schedule release in force on each trip's own service "
-    "date (SCD Type 2), not against today's timetable. On time = between 1 minute "
-    "early and 5 minutes late."
+    "Measured against the schedule release in force on each trip's own service date "
+    "(SCD Type 2), not against today's timetable. On time = between 1 minute early "
+    "and 5 minutes late."
 )
 
-otp = safe("""
-    SELECT route_id,
-           sum(observed_arrivals) AS arrivals,
-           sum(on_time) AS on_time, sum(early) AS early, sum(late) AS late,
-           cast(round(100.0 * sum(on_time) / nullif(sum(observed_arrivals), 0), 1) AS double) AS on_time_pct,
-           cast(round(avg(avg_delay_seconds), 0) AS double) AS avg_delay_s
-    FROM lakehouse.gold.gold_on_time_performance
-    GROUP BY route_id
-    HAVING sum(observed_arrivals) >= 10
-    ORDER BY arrivals DESC
-    LIMIT 25
-""")
+tot = safe("OTP_TOTALS")
+if not tot.empty and tot.iloc[0]["arrivals"]:
+    t = tot.iloc[0]
+    c = st.columns(4)
+    c[0].metric("observed arrivals", f"{int(t['arrivals']):,}")
+    c[1].metric("on time", f"{float(t['on_time_pct']):.1f}%",
+                delta=f"{int(t['on_time']):,} arrivals", delta_color="off")
+    c[2].metric("early", f"{int(t['early']):,}")
+    c[3].metric("late", f"{int(t['late']):,}")
+
+otp = safe("OTP_BY_ROUTE")
 if not otp.empty:
     left, right = st.columns([3, 2])
     with left:
@@ -138,107 +167,85 @@ if not otp.empty:
             range_color=(0, 100),
         )
         fig.update_layout(coloraxis_showscale=False, margin=dict(l=0, r=0, t=10, b=0))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     with right:
-        st.dataframe(otp, use_container_width=True, hide_index=True, height=620)
+        st.dataframe(otp, width="stretch", hide_index=True, height=620)
 
 # ── headway and bunching ────────────────────────────────────────────────
 st.header("Headway & bunching")
 st.caption(
     "Bunching is measured relative to the local median headway for each "
-    "stop/route/hour: a 3-minute gap is bunching on a 20-minute route and "
-    "normal on the Red Line."
+    "stop/route/hour: a 3-minute gap is bunching on a 20-minute route and normal "
+    "on the Red Line."
 )
+
+bt = safe("BUNCHING_TOTAL")
+if not bt.empty and bt.iloc[0]["headways"]:
+    b = bt.iloc[0]
+    c = st.columns(3)
+    c[0].metric("observed headways", f"{int(b['headways']):,}")
+    c[1].metric("bunched", f"{int(b['bunched']):,}")
+    c[2].metric("bunched share", f"{float(b['bunched_pct']):.1f}%")
 
 col1, col2 = st.columns(2)
 with col1:
-    hw = safe("""
-        SELECT route_id,
-               cast(round(avg(median_headway_seconds) / 60.0, 1) AS double) AS median_headway_min,
-               cast(round(avg(headway_cv), 3) AS double) AS headway_cv,
-               sum(observed_headways) AS observed
-        FROM lakehouse.gold.gold_headway_adherence
-        GROUP BY route_id HAVING sum(observed_headways) >= 5
-        ORDER BY headway_cv DESC LIMIT 15
-    """)
+    hw = safe("HEADWAY_WORST")
     if not hw.empty:
         st.caption("Least regular routes (headway coefficient of variation)")
-        st.dataframe(hw, use_container_width=True, hide_index=True)
-
+        st.dataframe(hw, width="stretch", hide_index=True)
 with col2:
-    bunch = safe("""
-        SELECT route_id, count(*) AS headways,
-               count_if(is_bunched) AS bunched,
-               cast(round(100.0 * count_if(is_bunched) / count(*), 1) AS double) AS bunched_pct
-        FROM lakehouse.gold.gold_bunching
-        GROUP BY route_id HAVING count(*) >= 5
-        ORDER BY bunched_pct DESC LIMIT 15
-    """)
+    bunch = safe("BUNCHING_WORST")
     if not bunch.empty:
         st.caption("Most bunched routes")
-        st.dataframe(bunch, use_container_width=True, hide_index=True)
+        st.dataframe(bunch, width="stretch", hide_index=True)
 
 # ── dwell ───────────────────────────────────────────────────────────────
 st.header("Dwell time")
 st.caption(
-    "Inferred from consecutive STOPPED_AT reports, so resolution is bounded "
-    "below by the ~20s poll interval. Single-ping visits are counted "
-    "separately rather than averaged in as zero-second dwells."
+    "Inferred from consecutive STOPPED_AT reports, so resolution is bounded below "
+    "by the ~20s poll interval. Single-ping visits are counted separately rather "
+    "than averaged in as zero-second dwells."
 )
-dwell = safe("""
-    SELECT stop_name, route_id,
-           sum(measurable_visits) AS visits,
-           cast(round(avg(avg_dwell_seconds), 1) AS double) AS avg_dwell_s,
-           cast(round(avg(p90_dwell_seconds), 1) AS double) AS p90_dwell_s
-    FROM lakehouse.gold.gold_dwell_times
-    WHERE stop_name IS NOT NULL AND measurable_visits > 0
-    GROUP BY stop_name, route_id
-    HAVING sum(measurable_visits) >= 3
-    ORDER BY avg_dwell_s DESC LIMIT 20
-""")
+dwell = safe("DWELL_TOP")
 if not dwell.empty:
-    st.dataframe(dwell, use_container_width=True, hide_index=True)
+    st.dataframe(dwell, width="stretch", hide_index=True)
 
 # ── SCD2 + quarantine, the parts reviewers ask about ────────────────────
 st.header("Schedule versions & quarantine")
 c1, c2 = st.columns(2)
 with c1:
     st.caption("Static GTFS releases loaded (SCD Type 2 source)")
-    st.dataframe(
-        safe("""
-            SELECT feed_start_date, feed_end_date, agency_timezone,
-                   n_routes, n_stops, n_trips
-            FROM lakehouse.silver.gtfs_feed_versions ORDER BY feed_start_date
-        """), use_container_width=True, hide_index=True)
-    st.caption("Dimension versions (historical rows = real schedule drift)")
-    st.dataframe(
-        safe("""
-            SELECT 'routes' AS dim, count(*) AS total,
-                   count_if(is_current) AS current, count_if(NOT is_current) AS historical
-            FROM lakehouse.silver.dim_routes
-            UNION ALL SELECT 'stops', count(*), count_if(is_current), count_if(NOT is_current)
-            FROM lakehouse.silver.dim_stops
-            UNION ALL SELECT 'trips', count(*), count_if(is_current), count_if(NOT is_current)
-            FROM lakehouse.silver.dim_trips
-        """), use_container_width=True, hide_index=True)
-
+    st.dataframe(safe("FEED_VERSIONS"), width="stretch", hide_index=True)
+    st.caption("Dimension versions — historical rows are real schedule drift")
+    st.dataframe(safe("DIM_VERSIONS").drop(columns=["ord"], errors="ignore"),
+                 width="stretch", hide_index=True)
 with c2:
     st.caption("Quarantined batches — withheld from silver, pipeline kept running")
-    st.dataframe(
-        safe("""
-            SELECT quarantined_at, failed_check, observed_value, threshold_value,
-                   row_count, released
-            FROM lakehouse.silver.quarantine ORDER BY quarantined_at DESC LIMIT 10
-        """), use_container_width=True, hide_index=True)
+    st.dataframe(safe("QUARANTINE"), width="stretch", hide_index=True)
     st.caption("Recent quality gate runs")
-    st.dataframe(
-        safe("""
-            SELECT run_at, check_name, metric_value, threshold, passed, action
-            FROM lakehouse.ops.quality_runs ORDER BY run_at DESC LIMIT 10
-        """), use_container_width=True, hide_index=True)
+    st.dataframe(safe("QUALITY_RUNS"), width="stretch", hide_index=True)
 
+# ── provenance ──────────────────────────────────────────────────────────
 st.divider()
-st.caption(
-    f"Trino at {TRINO_HOST}:{TRINO_PORT} · queries cached 60s · "
-    f"rendered {date.today().isoformat()}"
-)
+with st.expander("How this page is served"):
+    st.markdown(f"""
+The dashboard has two interchangeable backends and is currently using
+**{be.kind}** — `{be.label}`.
+
+| | live | snapshot |
+|---|---|---|
+| engine | Trino over Iceberg (MinIO + Nessie) | DuckDB over Parquet |
+| data | whatever the pipeline has written | frozen at export time |
+| needs | the container stack | nothing |
+
+The SQL is written once, in `serving/queries.py`, in the subset both
+engines accept. Two panels can't be portable — counting bronze rows needs
+bronze, and counting dimension versions needs 94k rows of `dim_trips` —
+so the export precomputes those two, from the same query text.
+
+Select explicitly with `DASHBOARD_BACKEND=live|snapshot|auto`.
+""")
+    if be.kind == "snapshot":
+        st.json(be.manifest, expanded=False)
+
+st.caption(f"{be.label} · queries cached 60s")

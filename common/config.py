@@ -107,6 +107,11 @@ class PipelineConfig:
     service_area_bbox: Tuple[float, float, float, float] = field(
         default_factory=lambda: _bbox("SERVICE_AREA_BBOX", "41.1,-73.6,43.0,-69.6")
     )
+    # Only used if gtfs_feed_versions has no agency_timezone yet, which
+    # means the static feed has not been loaded. The real value comes
+    # from agency.txt, because a hardcoded zone is correct right up until
+    # the repo is pointed at a different agency.
+    fallback_timezone: str = field(default_factory=lambda: _s("FALLBACK_AGENCY_TIMEZONE", "America/New_York"))
 
 
 KAFKA = KafkaConfig()

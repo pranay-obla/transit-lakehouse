@@ -1,0 +1,233 @@
+{
+  "exported_at": "2026-11-26T03:57:18Z",
+  "source": "lakehouse (Iceberg on MinIO, Nessie REST catalog) via Trino",
+  "agency": "MBTA",
+  "service_dates": [
+    "2026-08-27",
+    "2026-08-28"
+  ],
+  "schedule_releases": [
+    "2026-08-07",
+    "2026-08-10",
+    "2026-08-12"
+  ],
+  "total_kb": 616.2,
+  "tables": [
+    {
+      "table": "gold.gold_on_time_performance",
+      "rows": 1701,
+      "columns": [
+        "route_id",
+        "direction_id",
+        "service_date",
+        "event_hour",
+        "observed_arrivals",
+        "trips",
+        "on_time",
+        "early",
+        "late",
+        "on_time_pct",
+        "avg_delay_seconds",
+        "p50_delay_seconds",
+        "p90_delay_seconds",
+        "max_delay_seconds",
+        "schedule_feed_version"
+      ],
+      "kb": 37.9
+    },
+    {
+      "table": "gold.gold_headway_adherence",
+      "rows": 6755,
+      "columns": [
+        "route_id",
+        "direction_id",
+        "stop_id",
+        "stop_name",
+        "service_date",
+        "event_hour",
+        "observed_headways",
+        "avg_headway_seconds",
+        "median_headway_seconds",
+        "min_headway_seconds",
+        "max_headway_seconds",
+        "stddev_headway_seconds",
+        "headway_cv"
+      ],
+      "kb": 161.6
+    },
+    {
+      "table": "gold.gold_bunching",
+      "rows": 9659,
+      "columns": [
+        "route_id",
+        "direction_id",
+        "stop_id",
+        "service_date",
+        "event_hour",
+        "vehicle_id",
+        "prev_vehicle_id",
+        "trip_id",
+        "arrived_at",
+        "headway_seconds",
+        "median_headway_seconds",
+        "headway_ratio",
+        "is_bunched"
+      ],
+      "kb": 185.2
+    },
+    {
+      "table": "gold.gold_dwell_times",
+      "rows": 12259,
+      "columns": [
+        "stop_id",
+        "stop_name",
+        "route_id",
+        "direction_id",
+        "service_date",
+        "event_hour",
+        "stop_visits",
+        "single_ping_visits",
+        "measurable_visits",
+        "avg_dwell_seconds",
+        "p50_dwell_seconds",
+        "p90_dwell_seconds",
+        "max_dwell_seconds"
+      ],
+      "kb": 144.4
+    },
+    {
+      "table": "gold.gold_data_quality_daily",
+      "rows": 2,
+      "columns": [
+        "service_date",
+        "total_events",
+        "vehicles",
+        "routes",
+        "gps_outliers",
+        "gps_outlier_pct",
+        "outside_service_area",
+        "stale_events",
+        "stale_pct",
+        "events_off_schedule",
+        "off_schedule_pct",
+        "null_trip_id",
+        "null_trip_id_pct",
+        "avg_arrival_lag_seconds",
+        "p95_arrival_lag_seconds",
+        "late_events",
+        "late_event_pct",
+        "max_lateness_seconds"
+      ],
+      "kb": 11.7
+    },
+    {
+      "table": "gold.gold_route_hourly",
+      "rows": 1780,
+      "columns": [
+        "route_id",
+        "route_short_name",
+        "route_long_name",
+        "route_type",
+        "direction_id",
+        "service_date",
+        "event_hour",
+        "pings",
+        "vehicles",
+        "trips",
+        "avg_speed_mps",
+        "p50_speed_mps",
+        "distance_km",
+        "gps_outliers",
+        "gps_outlier_pct",
+        "stale_pings",
+        "stale_pct",
+        "pings_off_schedule",
+        "off_schedule_pct",
+        "avg_arrival_lag_seconds",
+        "dim_feed_version"
+      ],
+      "kb": 44.0
+    },
+    {
+      "table": "silver.gtfs_feed_versions",
+      "rows": 3,
+      "columns": [
+        "feed_version",
+        "feed_start_date",
+        "feed_end_date",
+        "archive_url",
+        "agency_timezone",
+        "loaded_at",
+        "n_routes",
+        "n_stops",
+        "n_trips",
+        "source_sha256"
+      ],
+      "kb": 7.2
+    },
+    {
+      "table": "silver.quarantine",
+      "rows": 2,
+      "columns": [
+        "quarantine_id",
+        "quarantined_at",
+        "source_table",
+        "batch_window_start",
+        "batch_window_end",
+        "failed_check",
+        "observed_value",
+        "threshold_value",
+        "row_count",
+        "released",
+        "released_at",
+        "notes"
+      ],
+      "kb": 8.5
+    },
+    {
+      "table": "ops.quality_runs",
+      "rows": 25,
+      "columns": [
+        "run_id",
+        "run_at",
+        "gate",
+        "source_table",
+        "window_start",
+        "window_end",
+        "check_name",
+        "metric_value",
+        "threshold",
+        "comparator",
+        "passed",
+        "action",
+        "row_count",
+        "details"
+      ],
+      "kb": 9.5
+    },
+    {
+      "table": "ops.layer_counts",
+      "rows": 6,
+      "columns": [
+        "ord",
+        "layer",
+        "tbl",
+        "row_count"
+      ],
+      "kb": 2.8
+    },
+    {
+      "table": "ops.dim_versions",
+      "rows": 3,
+      "columns": [
+        "ord",
+        "dim",
+        "total",
+        "current_rows",
+        "historical"
+      ],
+      "kb": 3.4
+    }
+  ],
+  "note": "Frozen export of the gold layer, served by DuckDB so the dashboard runs without the container stack. Produced by serving/export_snapshot.py; not a live feed."
+}

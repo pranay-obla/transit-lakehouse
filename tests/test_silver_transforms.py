@@ -18,6 +18,7 @@ from streaming.silver_dedup_join import (  # noqa: E402
     deduplicate,
     flag_staleness,
     haversine_m,
+    service_date_col,
     split_late,
 )
 
@@ -135,3 +136,54 @@ def test_staleness_null_feed_timestamp_is_not_stale(spark):
     row = flag_staleness(df).collect()[0]
     assert row["is_stale"] is False
     assert row["staleness_seconds"] is None
+
+
+# ── service date ────────────────────────────────────────────────────────
+# The service day decides which SCD2 schedule version an event joins to,
+# so getting it wrong silently re-baselines the metric against the wrong
+# timetable. These are the two rows that matter.
+def test_service_date_prefers_the_feeds_own_start_date(spark):
+    """GTFS-RT start_date *is* the service day, including past midnight."""
+    from pyspark.sql.types import StringType, StructField, StructType, TimestampType
+
+    schema = StructType([
+        StructField("start_date", StringType()),
+        StructField("event_timestamp", TimestampType()),
+    ])
+    # 01:30 UTC on the 28th is 21:30 local on the 27th, and the feed says
+    # the trip belongs to the 27th's service day. Both agree here.
+    df = spark.createDataFrame([("20260827", datetime(2026, 8, 28, 1, 30))], schema)
+    out = df.withColumn("service_date", service_date_col("America/New_York")).collect()[0]
+    assert str(out["service_date"]) == "2026-08-27"
+
+
+def test_service_date_fallback_uses_agency_local_time_not_utc(spark):
+    """The regression this function exists for.
+
+    With no start_date the fallback has to convert to the agency's zone
+    first. Taking the UTC date instead filed every 20:00-to-midnight
+    local event under the next service date -- 36 of 26,143 real rows --
+    and joined them to the next release's route definitions.
+    """
+    from pyspark.sql.types import StringType, StructField, StructType, TimestampType
+
+    schema = StructType([
+        StructField("start_date", StringType()),
+        StructField("event_timestamp", TimestampType()),
+    ])
+    df = spark.createDataFrame(
+        [
+            (None, datetime(2026, 8, 28, 0, 16, 42)),   # 20:16 EDT on the 27th
+            (None, datetime(2026, 8, 27, 22, 4, 15)),   # 18:04 EDT on the 27th
+            (None, datetime(2026, 8, 28, 13, 0, 0)),    # 09:00 EDT on the 28th
+        ],
+        schema,
+    )
+    got = [str(r["service_date"])
+           for r in df.withColumn("service_date",
+                                  service_date_col("America/New_York")).collect()]
+    assert got == ["2026-08-27", "2026-08-27", "2026-08-28"]
+    # The bug, stated as the thing that must not come back:
+    utc = [str(r["service_date"])
+           for r in df.withColumn("service_date", F.to_date("event_timestamp")).collect()]
+    assert utc[0] == "2026-08-28" and got[0] != utc[0]

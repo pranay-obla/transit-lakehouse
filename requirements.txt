@@ -1,0 +1,10 @@
+# Streamlit Community Cloud installs this file, from the repo root, for
+# streamlit_app.py. It is deliberately the snapshot-mode subset: DuckDB
+# reads the committed Parquet in serving/snapshot/, so none of the
+# cluster-side dependencies (Spark, Kafka, Trino, boto3) are needed.
+#
+# The local stack does not use this file — see requirements/app.txt.
+streamlit==1.62.0
+pandas==2.3.3
+plotly==5.24.1
+duckdb==1.5.6

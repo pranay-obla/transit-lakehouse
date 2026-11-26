@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 560" role="img"
+     aria-labelledby="arch-title arch-desc" class="arch-svg">
+  <title id="arch-title">transit-lakehouse architecture</title>
+  <desc id="arch-desc">Left to right: two GTFS-realtime protobuf feeds and a static GTFS
+    archive; a Python producer into Redpanda; Spark Structured Streaming jobs for bronze
+    ingest, the quality gate, and the silver transforms; Iceberg tables on MinIO for bronze,
+    silver, Type 2 dimensions and quarantine; then dbt over Trino building gold, served by
+    Streamlit. Dimensions feed the silver join as of each event's service date, and the Spark
+    jobs emit OpenLineage events to Marquez.</desc>
+  <style>
+    .arch-svg {
+      --d-band: #f1f3f7; --d-box: #ffffff; --d-store: #eef2fb; --d-stroke: #c3cbd9;
+      --d-fg: #10151f; --d-mut: #5b6678; --d-arrow: #8b96a8;
+      --d-gate: #ed8b00; --d-gate-bg: #fff6e8; --d-accent: #003da5; --d-fail: #da291c;
+    }
+    @media (prefers-color-scheme: dark) {
+      .arch-svg {
+        --d-band: #151a23; --d-box: #1c222d; --d-store: #1a2231; --d-stroke: #333d4d;
+        --d-fg: #e8ecf3; --d-mut: #97a3b5; --d-arrow: #6b7789;
+        --d-gate: #f0a23a; --d-gate-bg: #2a2114; --d-accent: #6c9bff; --d-fail: #f26b60;
+      }
+    }
+    .arch-svg text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .b { fill: var(--d-band); }
+    .bh { fill: var(--d-mut); font-size: 9.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .box { fill: var(--d-box); stroke: var(--d-stroke); stroke-width: 1.25; }
+    .store { fill: var(--d-store); stroke: var(--d-stroke); stroke-width: 1.25; }
+    .gate { fill: var(--d-gate-bg); stroke: var(--d-gate); stroke-width: 1.5; }
+    .t { fill: var(--d-fg); font-size: 12.5px; font-weight: 650; }
+    .m { fill: var(--d-fg); font-size: 12px; font-weight: 650;
+         font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace; }
+    .s { fill: var(--d-mut); font-size: 10.5px;
+         font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace; }
+    .p { fill: var(--d-mut); font-size: 10.5px; }
+    .a  { stroke: var(--d-arrow); stroke-width: 1.5; fill: none; marker-end: url(#ah); }
+    .ad { stroke: var(--d-arrow); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#ah); }
+    .lab { fill: var(--d-mut); font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .lab-ok { fill: var(--d-accent); }
+    .lab-no { fill: var(--d-fail); }
+  </style>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+            orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="var(--d-arrow)"/>
+    </marker>
+  </defs>
+
+  <!-- bands -->
+  <rect class="b" x="8"   y="36" width="150" height="500" rx="8"/>
+  <rect class="b" x="196" y="36" width="160" height="500" rx="8"/>
+  <rect class="b" x="394" y="36" width="96"  height="500" rx="8"/>
+  <rect class="b" x="528" y="36" width="172" height="500" rx="8"/>
+  <rect class="b" x="738" y="36" width="176" height="500" rx="8"/>
+  <rect class="b" x="952" y="36" width="170" height="500" rx="8"/>
+  <text class="bh" x="8"   y="26">MBTA · live</text>
+  <text class="bh" x="196" y="26">ingest</text>
+  <text class="bh" x="394" y="26">log</text>
+  <text class="bh" x="528" y="26">spark streaming</text>
+  <text class="bh" x="738" y="26">iceberg · minio</text>
+  <text class="bh" x="952" y="26">transform · serve</text>
+
+  <!-- band 1: source -->
+  <rect class="box" x="20" y="48" width="126" height="56" rx="6"/>
+  <text class="m" x="32" y="70">VehiclePositions</text>
+  <text class="s" x="32" y="88">790 vehicles / 20s</text>
+
+  <rect class="box" x="20" y="120" width="126" height="56" rx="6"/>
+  <text class="m" x="32" y="142">TripUpdates</text>
+  <text class="s" x="32" y="160">36k predictions</text>
+
+  <rect class="box" x="20" y="376" width="126" height="56" rx="6"/>
+  <text class="m" x="32" y="398">static GTFS</text>
+  <text class="s" x="32" y="416">1,003 releases</text>
+
+  <!-- band 2: ingest -->
+  <rect class="box" x="208" y="48" width="136" height="128" rx="6"/>
+  <text class="m" x="220" y="74">producer.py</text>
+  <text class="s" x="220" y="94">protobuf → JSON</text>
+  <text class="s" x="220" y="110">raw bytes kept</text>
+  <text class="s" x="220" y="126">conditional GET</text>
+  <text class="s" x="220" y="142">idempotent acks</text>
+  <text class="s" x="220" y="162">no dedup here</text>
+
+  <rect class="box" x="208" y="376" width="136" height="56" rx="6"/>
+  <text class="m" x="220" y="398">scd2 loader</text>
+  <text class="s" x="220" y="416">close out · insert</text>
+
+  <!-- band 3: redpanda -->
+  <rect class="store" x="406" y="48" width="72" height="128" rx="6"/>
+  <text class="t" x="442" y="98" text-anchor="middle">Red-</text>
+  <text class="t" x="442" y="114" text-anchor="middle">panda</text>
+  <text class="s" x="442" y="136" text-anchor="middle">6 parts</text>
+  <text class="s" x="442" y="150" text-anchor="middle">by vehicle</text>
+
+  <!-- band 4: spark -->
+  <rect class="box" x="540" y="48" width="148" height="56" rx="6"/>
+  <text class="m" x="552" y="70">bronze_ingest</text>
+  <text class="s" x="552" y="88">append only</text>
+
+  <rect class="gate" x="540" y="160" width="148" height="56" rx="6"/>
+  <text class="t" x="552" y="182">quality gate</text>
+  <text class="s" x="552" y="200">5 checks / batch</text>
+
+  <rect class="box" x="540" y="240" width="148" height="56" rx="6"/>
+  <text class="m" x="552" y="262">silver_dedup_join</text>
+  <text class="s" x="552" y="280">MERGE on natural key</text>
+
+  <rect class="box" x="540" y="320" width="148" height="48" rx="6"/>
+  <text class="m" x="552" y="342">silver_trip_updates</text>
+  <text class="s" x="552" y="358">explode · collapse</text>
+
+  <!-- band 5: lake -->
+  <rect class="store" x="750" y="48" width="152" height="56" rx="6"/>
+  <text class="m" x="762" y="70">bronze</text>
+  <text class="s" x="762" y="88">hours(ingest_ts)</text>
+
+  <rect class="store" x="750" y="160" width="152" height="56" rx="6"/>
+  <text class="m" x="762" y="182">quarantine</text>
+  <text class="s" x="762" y="200">late_events</text>
+
+  <rect class="store" x="750" y="240" width="152" height="128" rx="6"/>
+  <text class="m" x="762" y="262">silver</text>
+  <text class="s" x="762" y="282">vehicle_positions</text>
+  <text class="s" x="762" y="298">trip_stop_predictions</text>
+  <text class="s" x="762" y="322">days(event_timestamp)</text>
+  <text class="s" x="762" y="340">content_hash guards</text>
+  <text class="s" x="762" y="356">the replay</text>
+
+  <rect class="store" x="750" y="400" width="152" height="64" rx="6"/>
+  <text class="m" x="762" y="422">dim_routes · stops</text>
+  <text class="m" x="762" y="438">dim_trips</text>
+  <text class="s" x="762" y="456">valid_from · valid_to</text>
+
+  <!-- band 6: transform + serve -->
+  <rect class="box" x="964" y="240" width="146" height="56" rx="6"/>
+  <text class="t" x="976" y="262">dbt over Trino</text>
+  <text class="s" x="976" y="280">22 tests gate it</text>
+
+  <rect class="store" x="964" y="320" width="146" height="56" rx="6"/>
+  <text class="m" x="976" y="342">gold</text>
+  <text class="s" x="976" y="360">otp · headway · dwell</text>
+
+  <rect class="box" x="964" y="400" width="146" height="56" rx="6"/>
+  <text class="t" x="976" y="422">Streamlit</text>
+  <text class="s" x="976" y="440">Trino or DuckDB</text>
+
+  <rect class="box" x="750" y="490" width="176" height="46" rx="6"
+        stroke-dasharray="5 4"/>
+  <text class="t" x="762" y="512">Marquez</text>
+  <text class="s" x="762" y="528">OpenLineage events</text>
+
+  <!-- arrows -->
+  <path class="a" d="M146,76  H202"/>
+  <path class="a" d="M146,148 H202"/>
+  <path class="a" d="M344,112 H400"/>
+  <path class="a" d="M478,76  H534"/>
+  <path class="a" d="M688,76  H744"/>
+
+  <!-- gate reads bronze, then promotes or quarantines -->
+  <path class="a" d="M826,104 V132 H614 V154"/>
+  <text class="lab" x="700" y="126" text-anchor="middle">reads every batch</text>
+  <path class="a" d="M688,188 H744"/>
+  <text class="lab lab-no" x="716" y="180" text-anchor="middle">fail</text>
+  <path class="a" d="M614,216 V234"/>
+  <text class="lab lab-ok" x="626" y="230">pass</text>
+
+  <path class="a" d="M688,268 H744"/>
+  <path class="a" d="M688,344 H744"/>
+
+  <!-- static schedule into the dimensions, and back out as an as-of join -->
+  <path class="a" d="M344,432 H744"/>
+  <path class="ad" d="M750,412 H514 V268 H534"/>
+  <text class="lab" x="528" y="404">as of service_date</text>
+
+  <path class="a" d="M902,268 H958"/>
+  <path class="a" d="M1037,296 V314"/>
+  <path class="a" d="M1037,376 V394"/>
+
+  <path class="ad" d="M614,368 V513 H744"/>
+  <text class="lab" x="624" y="486">every spark job</text>
+</svg>

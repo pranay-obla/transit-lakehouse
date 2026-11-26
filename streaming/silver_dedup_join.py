@@ -184,14 +184,48 @@ def flag_staleness(df: DataFrame) -> DataFrame:
     )
 
 
+def agency_timezone(spark: SparkSession) -> str:
+    """The agency's own timezone, as read from agency.txt at load time.
+
+    Stored in gtfs_feed_versions by the static loader. Falls back to the
+    configured zone only when the static feed has not been loaded, since
+    a hardcoded zone is right until the repo is pointed somewhere else.
+    """
+    try:
+        row = spark.sql(f"""
+            SELECT agency_timezone FROM {LAKE.t_feed_versions}
+            WHERE agency_timezone IS NOT NULL
+            ORDER BY feed_start_date DESC LIMIT 1
+        """).first()
+    except Exception:  # noqa: BLE001 — table may not exist on a cold catalog
+        row = None
+    return (row["agency_timezone"] if row else None) or PIPELINE.fallback_timezone
+
+
+def service_date_col(tz: str):
+    """The service day an event belongs to.
+
+    GTFS-RT `trip.start_date` *is* the service day, so it wins whenever
+    the feed supplies it — which is also what keeps a trip running past
+    midnight on the day it started.
+
+    The fallback used to be `to_date(event_timestamp)`, which is the UTC
+    calendar date. Boston is UTC-4, so every event between 20:00 and
+    midnight local was filed under the *next* service date and joined to
+    the next release's route definitions. It affected 36 of 26,143 rows
+    (0.14%) — only the entities where the feed omitted `start_date` —
+    which is exactly how a timezone bug survives: too small to notice,
+    never zero, and wrong in the one direction nobody checks.
+    """
+    return F.coalesce(
+        F.to_date(F.col("start_date"), "yyyyMMdd"),
+        F.to_date(F.from_utc_timestamp(F.col("event_timestamp"), tz)),
+    )
+
+
 def join_dimensions(spark: SparkSession, df: DataFrame) -> DataFrame:
     """As-of join to the SCD2 dimensions on the event's service date."""
-    df = df.withColumn(
-        "service_date",
-        # GTFS start_date is the service day, which is not the calendar
-        # day for trips running past midnight. Prefer it when present.
-        F.coalesce(F.to_date(F.col("start_date"), "yyyyMMdd"), F.to_date(F.col("event_timestamp"))),
-    )
+    df = df.withColumn("service_date", service_date_col(agency_timezone(spark)))
     df.createOrReplaceTempView("silver_batch")
 
     return spark.sql(f"""

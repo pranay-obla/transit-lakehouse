@@ -162,6 +162,20 @@ lint: ## ruff (runs in a throwaway container; ruff is a dev-only dep)
 	docker run --rm -v "$$PWD":/w -w /w python:3.11-slim sh -c \
 	  "pip install -q ruff==0.14.4 && ruff check . --exclude dbt,.venv"
 
+# ── deployable dashboard ────────────────────────────────────────────────
+.PHONY: export-snapshot verify-snapshot dashboard-snapshot
+export-snapshot: ## freeze gold into serving/snapshot/ for the hosted dashboard
+	$(COMPOSE) exec -T dashboard python -m serving.export_snapshot
+
+verify-snapshot: ## assert Trino and the snapshot answer every query identically
+	$(COMPOSE) exec -T dashboard python scripts/verify_snapshot.py
+
+dashboard-snapshot: ## serve the dashboard exactly as the hosted copy does (:8501, Ctrl-C to stop)
+	$(COMPOSE) stop dashboard
+	$(COMPOSE) run --rm --service-ports -e DASHBOARD_BACKEND=snapshot dashboard \
+	  streamlit run streamlit_app.py --server.port=8501 \
+	  --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false
+
 # ── sql shell ───────────────────────────────────────────────────────────
 .PHONY: sql
 sql: ## interactive trino shell
