@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "bash scripts/build_site.sh",
+  "outputDirectory": "build",
+  "framework": null,
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "headers": [
+    {
+      "source": "/app/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=3600, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/app/serving/snapshot/(.*).parquet",
+      "headers": [
+        { "key": "Content-Type", "value": "application/vnd.apache.parquet" }
+      ]
+    }
+  ]
+}

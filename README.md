@@ -18,9 +18,19 @@ the live feed. Nothing is illustrative.
 There is also a **single-page write-up** of all of this in
 [`site/`](site/index.html) — the same claims with the proof output inline,
 and an on-time-performance chart of every route with 100+ observed
-arrivals. It is static HTML with no build step and no assets — open it with
-`open site/index.html`, or serve the folder with
-`python3 -m http.server -d site 8000`.
+arrivals. Alongside it is the **dashboard itself, running in the browser** — no
+server, no containers. [stlite](https://github.com/whitphx/stlite)
+compiles CPython to WebAssembly and runs `serving/dashboard.py`
+unmodified, with DuckDB reading the committed Parquet. Both pages deploy
+as static files:
+
+```bash
+bash scripts/build_site.sh
+python3 -m http.server -d build 8000     # then open localhost:8000
+```
+
+`vercel.json` points Vercel at that same script, so the write-up and the
+dashboard ship as one deployment on one domain.
 
 ---
 
@@ -41,9 +51,15 @@ on four pip packages and no Docker at all, reading the 616 KB Parquet
 snapshot committed to this repo:
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
+
+The venv is not ceremony. A `streamlit` already on your `PATH` may be an
+old launcher pointing at a Python that no longer exists, and a global
+install may be missing `duckdb` — both fail in ways that look like bugs
+in this repo rather than in the environment.
 
 `make doctor` runs first and checks the things that actually bite:
 Docker's memory allocation, free disk, port conflicts, and whether the
@@ -416,6 +432,20 @@ invariants rather than eyeballing a dimension that looks fine.
 
 ## Serving, and how it runs without the stack
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/dashboard-dark.png">
+  <img alt="The dashboard: pipeline row counts and the data-quality panel, served from the frozen Parquet snapshot" src="docs/img/dashboard-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/dashboard-otp-dark.png">
+  <img alt="On-time performance by route: 15,574 observed arrivals, 51.8% on time, with the per-route leaderboard beside the chart" src="docs/img/dashboard-otp-light.png">
+</picture>
+
+*Screenshots are of the in-browser build — the same module, the same SQL,
+no server behind it.*
+
+
 The dashboard is the only part of this project that can be *shown* rather
 than described, and it needed Trino, Nessie, MinIO and Spark behind it —
 about 7 GB of containers. Nothing free hosts that, and a portfolio link
@@ -423,12 +453,14 @@ that only works on the author's laptop is not a link.
 
 So it has two interchangeable backends:
 
-| | live | snapshot |
-|---|---|---|
-| engine | Trino over Iceberg (MinIO + Nessie) | DuckDB, in process |
-| data | whatever the pipeline has written | frozen Parquet, committed to the repo |
-| needs | the container stack | four pip packages |
-| size | — | **616 KB**, 11 tables |
+| | live | snapshot | in-browser |
+|---|---|---|---|
+| engine | Trino over Iceberg (MinIO + Nessie) | DuckDB, in process | DuckDB on Pyodide |
+| data | whatever the pipeline has written | frozen Parquet, committed to the repo | the same Parquet, fetched |
+| needs | the container stack | four pip packages | a browser |
+| size | — | **616 KB**, 11 tables | + ~40 MB runtime, cached |
+
+Full write-up in [`docs/serving.md`](docs/serving.md).
 
 `make up` gets the live one. `DASHBOARD_BACKEND` selects explicitly;
 `auto` probes Trino's port and falls back. `streamlit_app.py` pins the
@@ -623,10 +655,12 @@ transit-lakehouse/
 │   ├── snapshot/               616 KB of it, so the dashboard needs no stack
 │   └── dashboard.py            Streamlit over whichever backend answers
 ├── streamlit_app.py            run the dashboard with no stack behind it
-├── site/                       the project page (architecture.svg lives here)
+├── site/                       the write-up + the in-browser dashboard
+├── scripts/build_site.sh       copies pages + python + parquet into build/
+├── vercel.json                 one static deployment for both pages
 ├── scripts/verify_snapshot.py  asserts both backends agree, row for row
 ├── tests/                      52 tests
-└── docs/                       architecture · lineage · schema evolution
+└── docs/                       architecture · lineage · schema evolution · serving
 ```
 
 ## Make targets
@@ -648,6 +682,7 @@ make compact           rewrite + expire
 make export-snapshot   freeze gold for the no-stack dashboard
 make verify-snapshot   assert both dashboard backends agree
 make dashboard-snapshot serve the dashboard from the frozen snapshot
+make diagram           regenerate docs/architecture.{svg,png}
 make test              52 unit tests + 23 dbt tests
 make sql               interactive Trino shell
 ```

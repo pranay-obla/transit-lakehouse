@@ -225,9 +225,10 @@ li strong{color:var(--fg)}
         the live feed. Nothing here is illustrative.
       </p>
       <div class="links">
-        <a class="btn btn-primary" href="#run">Run it on your laptop</a>
+        <a class="btn btn-primary" href="./dashboard.html">Open the live dashboard</a>
         <a class="btn" href="#parts">The seven hard parts</a>
-        <a class="btn" href="#serving">The dashboard, two ways</a>
+        <a class="btn" href="#run">Run it on your laptop</a>
+        <a class="btn" href="https://github.com/pranay-obla/transit-lakehouse">Source</a>
       </div>
     </div>
 
@@ -249,9 +250,10 @@ li strong{color:var(--fg)}
     <p class="eyebrow">Running it</p>
     <h2>All of this runs on a laptop</h2>
     <p class="lede">
-      There is nothing deployed and nothing to sign up for. One dependency —
-      Docker Desktop, with about 7&nbsp;GB allocated — and the MBTA feeds are
-      open, which is half the reason they were chosen over LA Metro.
+      The dashboard above is a frozen export. The pipeline that produced it is
+      not hosted anywhere and does not need to be — it wants one dependency,
+      Docker Desktop with about 7&nbsp;GB allocated, and the MBTA feeds are open,
+      which is half the reason they were chosen over LA Metro.
     </p>
   </div>
 
@@ -906,24 +908,29 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
 <section id="serving">
   <div class="col shead">
     <p class="eyebrow">Serving</p>
-    <h2>The same dashboard, two ways</h2>
+    <h2>The same dashboard, three ways</h2>
     <p class="lede">
       The dashboard originally needed Trino, Nessie, MinIO and Spark behind it —
       about 7&nbsp;GB of containers to look at a bar chart. It now has a second
       backend that reads a committed Parquet export of the same gold tables
       through DuckDB, so it runs on a machine that cannot spare that, and so the
-      frozen view can be held against the live one.
+      frozen view can be held against the live one. The third column is the
+      second one moved into your browser: the page you can
+      <a href="./dashboard.html">open right now</a> compiles CPython to
+      WebAssembly and runs <code>serving/dashboard.py</code> with no server
+      anywhere.
     </p>
   </div>
   <div class="col stack g16" style="max-width:none">
     <div class="tw" style="max-width:46rem">
       <table>
-        <thead><tr><th></th><th>live</th><th>snapshot</th></tr></thead>
+        <thead><tr><th></th><th>live</th><th>snapshot</th><th>in-browser</th></tr></thead>
         <tbody>
-          <tr><td>engine</td><td>Trino over Iceberg</td><td>DuckDB, in process</td></tr>
-          <tr><td>data</td><td>whatever the pipeline wrote</td><td>frozen Parquet, in the repo</td></tr>
-          <tr><td>needs</td><td>the container stack</td><td>four pip packages</td></tr>
-          <tr><td>size</td><td>—</td><td class="n">616 KB, 11 tables</td></tr>
+          <tr><td>engine</td><td>Trino over Iceberg</td><td>DuckDB, in process</td><td>DuckDB on Pyodide</td></tr>
+          <tr><td>data</td><td>whatever the pipeline wrote</td><td>frozen Parquet, in the repo</td><td>the same Parquet, fetched</td></tr>
+          <tr><td>needs</td><td>the container stack</td><td>four pip packages</td><td>a browser</td></tr>
+          <tr><td>runs</td><td><code>make up</code></td><td><code>streamlit run</code></td><td><a href="./dashboard.html">this link</a></td></tr>
+          <tr><td>size</td><td>—</td><td class="n">616 KB, 11 tables</td><td class="n">+ ~40 MB runtime, once</td></tr>
         </tbody>
       </table>
     </div>
@@ -931,8 +938,8 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
       The SQL is written <strong>once</strong>, in the subset both engines accept:
       <code>count(*) filter (where …)</code> rather than Trino's
       <code>count_if</code>, no catalog prefix, explicit casts around every
-      division. The snapshot path imports the same dashboard module rather than
-      reimplementing it, and the page says on every load which backend answered and
+      division. None of the three reimplements the dashboard — all of them import
+      the same module, and the page says on every load which backend answered and
       when the export was taken. A frozen number presented as a live one is the
       exact dishonesty the rest of this project is built to avoid.
     </p>
@@ -951,7 +958,9 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
   <span class="ok">IDENTICAL</span> — 12 queries, both engines, same rows in the same order</pre>
     <p class="cap col">
       It earned its keep on the first run — see bug four — and
-      <code>make verify-snapshot</code> re-runs it at any time.
+      <code>make verify-snapshot</code> re-runs it at any time. The in-browser
+      copy runs that same query text through the same DuckDB, so it inherits the
+      guarantee rather than needing its own.
     </p>
   </div>
 </section>

@@ -21,6 +21,27 @@ from serving import backends, queries
 
 st.set_page_config(page_title="Transit Lakehouse", page_icon="🚊", layout="wide")
 
+
+def _stretch() -> dict:
+    """The "fill the container" argument, spelled for the Streamlit present.
+
+    Streamlit 1.49 renamed ``use_container_width=True`` to ``width="stretch"``
+    and deprecated the old spelling. This module is run unmodified by three
+    different Streamlits — the pinned 1.67 in the container, whatever the
+    reader has in a bare ``pip install``, and the older build stlite compiles
+    to WebAssembly for site/dashboard.html — so it asks rather than assumes.
+    Passing the wrong one is not a warning; older builds raise TypeError on
+    ``width="stretch"`` because they expect an int.
+    """
+    try:
+        major, minor = (int(p) for p in st.__version__.split(".")[:2])
+    except (ValueError, AttributeError):
+        return {"use_container_width": True}  # unparseable: prefer the old name
+    return {"width": "stretch"} if (major, minor) >= (1, 49) else {"use_container_width": True}
+
+
+STRETCH = _stretch()
+
 # Streamlit's default metric row is cramped and its captions sit too far
 # from their values to read as pairs. This is the whole of the styling.
 st.markdown("""
@@ -145,7 +166,7 @@ if not dq.empty:
         note += f"; {partials} other date(s) in the history below, including partial ones"
     st.caption(note)
     with st.expander("daily quality history"):
-        st.dataframe(dq, width="stretch", hide_index=True)
+        st.dataframe(dq, **STRETCH, hide_index=True)
 
 # ── on-time performance ─────────────────────────────────────────────────
 st.header("On-time performance")
@@ -184,9 +205,9 @@ if not otp.empty:
         # entirely. The axis has to be told it is categorical.
         fig.update_yaxes(type="category", categoryorder="trace")
         fig.update_layout(coloraxis_showscale=False, margin=dict(l=0, r=0, t=10, b=0))
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, **STRETCH)
     with right:
-        st.dataframe(otp, width="stretch", hide_index=True, height=620)
+        st.dataframe(otp, **STRETCH, hide_index=True, height=620)
 
 # ── headway and bunching ────────────────────────────────────────────────
 st.header("Headway & bunching")
@@ -209,12 +230,12 @@ with col1:
     hw = safe("HEADWAY_WORST")
     if not hw.empty:
         st.caption("Least regular routes (headway coefficient of variation)")
-        st.dataframe(hw, width="stretch", hide_index=True)
+        st.dataframe(hw, **STRETCH, hide_index=True)
 with col2:
     bunch = safe("BUNCHING_WORST")
     if not bunch.empty:
         st.caption("Most bunched routes")
-        st.dataframe(bunch, width="stretch", hide_index=True)
+        st.dataframe(bunch, **STRETCH, hide_index=True)
 
 # ── dwell ───────────────────────────────────────────────────────────────
 st.header("Dwell time")
@@ -225,22 +246,22 @@ st.caption(
 )
 dwell = safe("DWELL_TOP")
 if not dwell.empty:
-    st.dataframe(dwell, width="stretch", hide_index=True)
+    st.dataframe(dwell, **STRETCH, hide_index=True)
 
 # ── SCD2 + quarantine, the parts reviewers ask about ────────────────────
 st.header("Schedule versions & quarantine")
 c1, c2 = st.columns(2)
 with c1:
     st.caption("Static GTFS releases loaded (SCD Type 2 source)")
-    st.dataframe(safe("FEED_VERSIONS"), width="stretch", hide_index=True)
+    st.dataframe(safe("FEED_VERSIONS"), **STRETCH, hide_index=True)
     st.caption("Dimension versions — historical rows are real schedule drift")
     st.dataframe(safe("DIM_VERSIONS").drop(columns=["ord"], errors="ignore"),
-                 width="stretch", hide_index=True)
+                 **STRETCH, hide_index=True)
 with c2:
     st.caption("Quarantined batches — withheld from silver, pipeline kept running")
-    st.dataframe(safe("QUARANTINE"), width="stretch", hide_index=True)
+    st.dataframe(safe("QUARANTINE"), **STRETCH, hide_index=True)
     st.caption("Recent quality gate runs")
-    st.dataframe(safe("QUALITY_RUNS"), width="stretch", hide_index=True)
+    st.dataframe(safe("QUALITY_RUNS"), **STRETCH, hide_index=True)
 
 # ── provenance ──────────────────────────────────────────────────────────
 st.divider()

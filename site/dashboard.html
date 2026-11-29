@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dashboard · Transit Lakehouse</title>
+<meta name="description" content="The transit-lakehouse Streamlit dashboard, running entirely in the browser over a committed Parquet snapshot.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.85.1/build/stlite.css">
+<style>
+  :root {
+    --bg:#fbfbfc; --panel:#ffffff; --ink:#15171a; --muted:#5b6269;
+    --line:#e3e5e9; --accent:#003da5; --warn:#b4690e;
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --sans:"Inter",system-ui,-apple-system,sans-serif;
+    --display:"Archivo","Inter",system-ui,sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#0d0f12; --panel:#15181d; --ink:#e9ecef; --muted:#9aa3ad;
+      --line:#262b33; --accent:#5b9bff; --warn:#e0a44a;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#0d0f12; --panel:#15181d; --ink:#e9ecef; --muted:#9aa3ad;
+    --line:#262b33; --accent:#5b9bff; --warn:#e0a44a;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; }
+  /* Streamlit mounts .stApp as position:absolute inset:0. Without a
+     positioned ancestor it resolves against the viewport and covers this
+     page's own header, which swallows the link back to the write-up. The
+     column layout gives the header real space and makes #root the
+     containing block, so the app fills what is left rather than the lot. */
+  body {
+    background:var(--bg); color:var(--ink); font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;
+    display:flex; flex-direction:column; min-height:100vh;
+  }
+  header.bar {
+    display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+    padding:14px 16px; border-bottom:1px solid var(--line);
+    background:var(--panel); position:relative; z-index:20; flex:0 0 auto;
+  }
+  .bar a.back {
+    font-size:13px; color:var(--accent); text-decoration:none; font-weight:500;
+  }
+  .bar a.back:hover { text-decoration:underline; }
+  .bar h1 {
+    font-family:var(--display); font-size:15px; font-weight:600;
+    margin:0; letter-spacing:-0.01em;
+  }
+  .bar .tag {
+    font-family:var(--mono); font-size:11px; color:var(--warn);
+    border:1px solid currentColor; border-radius:999px; padding:2px 9px;
+  }
+  .bar .spacer { flex:1 1 auto; }
+  .bar .src { font-size:12px; color:var(--muted); text-decoration:none; }
+  .bar .src:hover { color:var(--ink); }
+
+  #boot {
+    max-width:620px; margin:0 auto; padding:72px 16px 40px; text-align:left;
+  }
+  #boot h2 {
+    font-family:var(--display); font-size:22px; font-weight:600;
+    margin:0 0 12px; letter-spacing:-0.02em;
+  }
+  #boot p { color:var(--muted); font-size:14.5px; line-height:1.65; margin:0 0 14px; }
+  #boot code {
+    font-family:var(--mono); font-size:12.5px;
+    background:var(--panel); border:1px solid var(--line);
+    border-radius:4px; padding:1px 5px;
+  }
+  .spin {
+    width:17px; height:17px; border-radius:50%; flex:0 0 auto;
+    border:2px solid var(--line); border-top-color:var(--accent);
+    animation:sp .8s linear infinite; display:inline-block;
+    vertical-align:-3px; margin-right:9px;
+  }
+  @keyframes sp { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration:3s; } }
+
+  #root:not(:empty) + #boot, #root:not(:empty) ~ #boot { display:none; }
+  #root { flex:1 1 auto; position:relative; min-height:0; }
+  #root:empty { flex:0 0 auto; }
+  /* Streamlit's own header is position:fixed, so it floats over this
+     page's bar whatever the stacking order. This page supplies its own
+     chrome and the app is read-only, so the built-in one only gets in
+     the way. */
+  [data-testid="stHeader"], header.stAppHeader { display:none !important; }
+  /* ...which leaves the padding Streamlit reserved for it. */
+  [data-testid="stMainBlockContainer"], .stMainBlockContainer, .block-container {
+    padding-top:2.25rem !important;
+  }
+  .stApp { background:var(--bg) !important; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <a class="back" href="./index.html">← The write-up</a>
+  <h1>Transit Lakehouse · dashboard</h1>
+  <span class="tag">frozen snapshot</span>
+  <span class="spacer"></span>
+  <a class="src" href="https://github.com/pranay-obla/transit-lakehouse">Source on GitHub</a>
+</header>
+
+<div id="root"></div>
+
+<div id="boot">
+  <h2><span class="spin"></span>Starting Python in your browser</h2>
+  <p>
+    There is no server behind this page. It is downloading a WebAssembly build of
+    CPython, then Streamlit, pandas, DuckDB and Plotly, and will then run
+    <code>serving/dashboard.py</code> from the repository unmodified — the same
+    module the local stack serves, against the same 616&nbsp;KB Parquet export.
+  </p>
+  <p>
+    The first load fetches roughly 40&nbsp;MB of runtime and takes a while on a cold
+    cache. Afterwards the browser caches it. If this notice is still here after a
+    minute or two, your browser may be blocking WebAssembly.
+  </p>
+  <p>
+    Numbers here are a frozen export, not a live feed. <code>make up</code> runs the
+    real pipeline against MBTA's feeds; the export date is shown at the top of the
+    dashboard once it loads.
+  </p>
+</div>
+
+<script type="module">
+  import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@0.85.1/build/stlite.js";
+
+  // Every Python file and every Parquet file is fetched from this
+  // deployment rather than inlined here, so what runs in the browser is
+  // byte-for-byte the repository's own source. `scripts/build_site.sh`
+  // copies them next to this page; it does not rewrite them.
+  const py = (p) => [p, { url: `./app/${p}` }];
+  const snapshot = [
+    "manifest.json",
+    "gold/gold_bunching.parquet",
+    "gold/gold_data_quality_daily.parquet",
+    "gold/gold_dwell_times.parquet",
+    "gold/gold_headway_adherence.parquet",
+    "gold/gold_on_time_performance.parquet",
+    "gold/gold_route_hourly.parquet",
+    "ops/dim_versions.parquet",
+    "ops/layer_counts.parquet",
+    "ops/quality_runs.parquet",
+    "silver/gtfs_feed_versions.parquet",
+    "silver/quarantine.parquet",
+  ].map((f) => py(`serving/snapshot/${f}`));
+
+  mount(
+    {
+      entrypoint: "streamlit_app.py",
+      requirements: ["duckdb", "plotly==5.24.1"],
+      files: Object.fromEntries([
+        py("streamlit_app.py"),
+        py("serving/__init__.py"),
+        py("serving/queries.py"),
+        py("serving/backends.py"),
+        py("serving/dashboard.py"),
+        ...snapshot,
+      ]),
+      streamlitConfig: {
+        "client.toolbarMode": "viewer",
+        "theme.base": matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+      },
+    },
+    document.getElementById("root"),
+  );
+</script>
+
+</body>
+</html>

@@ -37,3 +37,9 @@ jars/
 .AppleDouble
 .LSOverride
 Icon?
+
+# assembled by scripts/build_site.sh
+build/
+
+# playwright-cli session artifacts
+.playwright-cli/

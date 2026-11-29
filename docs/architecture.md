@@ -23,6 +23,11 @@ decides whether a batch is promoted or quarantined whole.
 | **Spark** over Flink | More postings ask for it. Flink would genuinely be better here — true event-time streaming with real watermark semantics rather than micro-batches — and the watermark discussion below is partly a consequence of that choice. |
 | **merge-on-read** for silver | Continuous upserts; copy-on-write would rewrite whole partitions per micro-batch. The cost is read amplification that grows until compaction, which is what the benchmark measures. |
 | **Trino** for serving | dbt and the dashboard hit the same tables Spark writes, with no copy step. |
+| **DuckDB** as a second serving engine | Lets the dashboard run without the stack, and turns the portable-SQL claim into something `make verify-snapshot` can check. The browser build reuses it through Pyodide. See [serving.md](serving.md). |
+
+The serving layer is documented separately in [serving.md](serving.md),
+because "the same module over the same SQL, on three engines" is a design
+claim that needs its own page rather than a row in a table.
 
 ## Data flow in one paragraph
 
@@ -36,4 +41,6 @@ late arrivals by arrival lag, flags GPS outliers without dropping them,
 and joins to the route/stop/trip definitions that were in force on the
 event's own service date. dbt builds the gold marts over Trino, and
 Iceberg maintenance compacts the small files that a 30-second trigger
-inevitably produces.
+inevitably produces. The dashboard reads those gold marts back out
+through Trino — or through DuckDB over a frozen export of them, which is
+how the published copy runs with no stack at all.
