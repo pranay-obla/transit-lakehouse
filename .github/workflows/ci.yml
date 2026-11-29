@@ -1,0 +1,82 @@
+# What can be checked without 7 GB of containers.
+#
+# The Spark jobs, Trino and the Iceberg catalog cannot run here, and
+# pretending otherwise would mean a CI job that is red for environmental
+# reasons until everyone learns to ignore it. So this runs the half that
+# is genuinely portable:
+#
+#   * ruff over everything
+#   * the protobuf decoder tests, against real captured feed bytes
+#   * the orchestration tests, which assert Dagster and Airflow are
+#     generated from one step definition and that every flag a step
+#     passes exists in the module it calls
+#   * the dashboard query tests -- DuckDB over the committed Parquet
+#     snapshot, which is exactly how the hosted dashboard serves it
+#
+# The Spark-dependent tests skip themselves via importorskip, and the
+# last step asserts that the skipping did not quietly swallow everything.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          # app.txt minus confluent-kafka, which needs librdkafka headers
+          # that nothing here exercises.
+          grep -v '^confluent-kafka' requirements/app.txt > /tmp/ci-requirements.txt
+          pip install -r /tmp/ci-requirements.txt
+          pip install ruff==0.14.4 pytest==8.4.2 pyyaml==6.0.3
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Tests
+        run: pytest --junitxml=/tmp/report.xml
+
+      - name: Assert the portable tests actually ran
+        # A dependency going missing turns importorskip into a silent
+        # green tick. This is the tripwire for that.
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          r = ET.parse("/tmp/report.xml").getroot()
+          suite = r if r.tag == "testsuite" else r[0]
+          ran = int(suite.get("tests")) - int(suite.get("skipped"))
+          print(f"{ran} tests ran, {suite.get('skipped')} skipped")
+          assert ran >= 25, f"only {ran} tests ran; something is being skipped that should not be"
+          PY
+
+      - name: Compose file is valid
+        run: |
+          python -c "import yaml,sys; yaml.safe_load(open('docker-compose.yml')); print('docker-compose.yml parses')"
+
+      - name: Committed snapshot is present and declares itself
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          m = json.loads(pathlib.Path("serving/snapshot/manifest.json").read_text())
+          assert m["tables"], "snapshot manifest lists no tables"
+          assert "not a live feed" in m["note"], "snapshot must say it is frozen"
+          print(f"snapshot: {len(m['tables'])} tables, {m['total_kb']} KB, exported {m['exported_at']}")
+          PY

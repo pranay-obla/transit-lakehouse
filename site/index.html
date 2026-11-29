@@ -1,0 +1,1080 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Transit Lakehouse</title>
+<meta name="description" content="A streaming lakehouse over live MBTA GTFS-realtime data, built so its correctness claims can be checked rather than asserted.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+/* Layout: a proof sheet. One column of evidence at a fixed measure, each
+   claim followed immediately by the verbatim output that settles it.
+   Palette is the MBTA's own signage colors -- the semantic pass/warn/fail
+   trio IS the Green/Orange/Red line, which is the one detail only this
+   subject could have. */
+:root {
+  --bg:#fbfcfd; --surface:#f1f3f7; --card:#ffffff; --line:#dde2ea;
+  --fg:#10151f; --mut:#56617a; --faint:#7d879b;
+  --accent:#003da5; --pass:#00843d; --warn:#b4690e; --fail:#da291c;
+  --bus:#8e99ad;
+  --display:"Archivo",ui-sans-serif,system-ui,"Helvetica Neue",sans-serif;
+  --body:"Inter",ui-sans-serif,system-ui,-apple-system,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --measure:46rem; --wide:72rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#0b0f16; --surface:#151a23; --card:#1a2029; --line:#2a323f;
+    --fg:#e8ecf3; --mut:#9aa6b8; --faint:#78849a;
+    --accent:#6c9bff; --pass:#45c07a; --warn:#f0a23a; --fail:#f26b60;
+    --bus:#5d6878;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#0b0f16; --surface:#151a23; --card:#1a2029; --line:#2a323f;
+  --fg:#e8ecf3; --mut:#9aa6b8; --faint:#78849a;
+  --accent:#6c9bff; --pass:#45c07a; --warn:#f0a23a; --fail:#f26b60;
+  --bus:#5d6878;
+  color-scheme: dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--fg);
+  font-family:var(--body); font-size:16px; line-height:1.62;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{
+  max-width:var(--wide); margin-inline:auto;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));
+  padding-right:max(16px, env(safe-area-inset-right, 0px));
+}
+.col{max-width:var(--measure)}
+h1,h2,h3,h4{font-family:var(--display); text-wrap:balance; margin:0; line-height:1.18}
+h1{font-size:clamp(2.1rem,6vw,3.3rem); font-weight:700; letter-spacing:-.022em}
+h2{font-size:clamp(1.4rem,3.4vw,1.85rem); font-weight:650; letter-spacing:-.015em}
+h3{font-size:1.07rem; font-weight:650; letter-spacing:-.005em}
+p{margin:0}
+a{color:var(--accent); text-decoration-thickness:1px; text-underline-offset:2px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent); outline-offset:3px; border-radius:3px}
+code,kbd{font-family:var(--mono); font-size:.86em}
+.mono{font-family:var(--mono)}
+.num{font-variant-numeric:tabular-nums}
+.eyebrow{
+  font-family:var(--mono); font-size:.68rem; font-weight:700;
+  letter-spacing:.17em; text-transform:uppercase; color:var(--faint);
+}
+.lede{font-size:1.12rem; color:var(--mut); line-height:1.6}
+.stack{display:flex; flex-direction:column}
+.g8{gap:.5rem}.g12{gap:.75rem}.g16{gap:1rem}.g24{gap:1.5rem}.g32{gap:2rem}
+
+/* ── masthead ───────────────────────────────────────────────── */
+.hero{
+  background:var(--surface); border-bottom:1px solid var(--line);
+  margin-top:calc(-1 * env(safe-area-inset-top, 0px));
+}
+.hero .wrap{padding-top:calc(env(safe-area-inset-top, 0px) + 3.4rem); padding-bottom:2.6rem}
+.rule{
+  width:3.2rem; height:3px; background:var(--accent); border-radius:2px;
+}
+.links{display:flex; flex-wrap:wrap; gap:.6rem; margin-top:.4rem}
+.btn{
+  display:inline-flex; align-items:center; gap:.45rem;
+  padding:.5rem .9rem; border-radius:7px; border:1px solid var(--line);
+  background:var(--card); color:var(--fg); text-decoration:none;
+  font-size:.88rem; font-weight:550;
+}
+.btn:hover{border-color:var(--accent); color:var(--accent)}
+.btn-primary{background:var(--accent); border-color:var(--accent); color:#fff}
+.btn-primary:hover{color:#fff; filter:brightness(1.1)}
+
+/* ── figure strip ───────────────────────────────────────────── */
+.figs{
+  display:grid; gap:1px; background:var(--line);
+  border:1px solid var(--line); border-radius:10px; overflow:hidden;
+  grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin-top:2rem;
+}
+.fig{background:var(--card); padding:.9rem 1rem; min-width:0}
+.fig b{
+  display:block; font-family:var(--display); font-size:1.5rem; font-weight:700;
+  font-variant-numeric:tabular-nums; letter-spacing:-.02em; line-height:1.2;
+}
+.fig span{display:block; font-size:.78rem; color:var(--mut); line-height:1.4; margin-top:.15rem}
+
+/* ── sections ───────────────────────────────────────────────── */
+section{padding-block:3.2rem; border-top:1px solid var(--line)}
+section:first-of-type{border-top:0}
+.shead{display:flex; flex-direction:column; gap:.55rem; margin-bottom:1.6rem}
+
+/* ── code blocks ────────────────────────────────────────────── */
+pre{
+  margin:0; background:var(--card); border:1px solid var(--line);
+  border-radius:9px; padding:1rem 1.1rem; overflow-x:auto;
+  font-family:var(--mono); font-size:.79rem; line-height:1.68; color:var(--fg);
+}
+pre .ok{color:var(--pass); font-weight:700}
+pre .no{color:var(--fail); font-weight:700}
+pre .dim{color:var(--faint)}
+pre .hi{color:var(--accent); font-weight:700}
+.cap{font-size:.82rem; color:var(--faint); margin-top:.5rem}
+
+/* ── tables ─────────────────────────────────────────────────── */
+.tw{overflow-x:auto; border:1px solid var(--line); border-radius:9px; background:var(--card)}
+table{border-collapse:collapse; width:100%; font-size:.88rem}
+th,td{padding:.55rem .85rem; text-align:left; border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+th{
+  font-family:var(--mono); font-size:.68rem; font-weight:700; letter-spacing:.09em;
+  text-transform:uppercase; color:var(--faint); white-space:nowrap;
+}
+td.n,th.n{text-align:right; font-variant-numeric:tabular-nums; font-family:var(--mono); font-size:.82rem}
+
+/* ── hard-part cards ────────────────────────────────────────── */
+.parts{display:flex; flex-direction:column; gap:1.1rem}
+.part{
+  border:1px solid var(--line); border-radius:11px; background:var(--card);
+  padding:1.3rem 1.4rem; display:flex; flex-direction:column; gap:.85rem;
+}
+.part > header{display:flex; gap:.85rem; align-items:baseline}
+.pn{
+  font-family:var(--mono); font-size:.8rem; font-weight:700; color:var(--accent);
+  border:1px solid var(--accent); border-radius:5px; padding:.08rem .4rem;
+  flex:none; line-height:1.5;
+}
+.part p{color:var(--mut); font-size:.95rem}
+.part strong{color:var(--fg); font-weight:600}
+
+/* ── otp chart ──────────────────────────────────────────────── */
+.chart{
+  display:grid; grid-template-columns:1fr; gap:.18rem .5rem;
+  border:1px solid var(--line); border-radius:9px; background:var(--card);
+  padding:1rem 1.1rem;
+}
+@media (min-width:52rem){ .chart{grid-template-columns:1fr 1fr; column-gap:2.2rem} }
+.bar{display:grid; grid-template-columns:3.6rem 1fr 2.6rem; align-items:center; gap:.5rem; min-width:0}
+.bar .r{font-family:var(--mono); font-size:.72rem; color:var(--mut); text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.bar .t{background:var(--surface); border-radius:2px; height:10px; min-width:0; overflow:hidden}
+.bar .t i{display:block; height:100%; background:var(--bus); border-radius:2px}
+.bar .v{font-family:var(--mono); font-size:.72rem; font-variant-numeric:tabular-nums; color:var(--mut); text-align:right}
+.bar.rt .r{color:var(--fg); font-weight:700}
+.axis{
+  display:flex; justify-content:space-between; font-family:var(--mono);
+  font-size:.66rem; color:var(--faint); margin-top:.7rem;
+  border-top:1px solid var(--line); padding-top:.4rem;
+}
+
+/* ── bugs ───────────────────────────────────────────────────── */
+.bugs{display:flex; flex-direction:column; gap:1rem; counter-reset:bug}
+.bug{
+  border-left:3px solid var(--fail); background:var(--card);
+  border-radius:0 9px 9px 0; padding:1rem 1.2rem;
+  display:flex; flex-direction:column; gap:.4rem;
+}
+.bug h3{font-size:1rem}
+.bug p{font-size:.93rem; color:var(--mut)}
+
+/* ── defend ─────────────────────────────────────────────────── */
+.qa{display:flex; flex-direction:column; gap:1.4rem}
+.qa h3{color:var(--fg); margin-bottom:.3rem}
+.qa p{font-size:.95rem; color:var(--mut)}
+
+.arch{
+  border:1px solid var(--line); border-radius:11px; background:var(--card);
+  padding:1rem; overflow-x:auto;
+}
+.arch svg{display:block; width:100%; min-width:46rem; height:auto}
+:root[data-theme="dark"] .arch-svg{
+  --d-band:#151a23; --d-box:#1c222d; --d-store:#1a2231; --d-stroke:#333d4d;
+  --d-fg:#e8ecf3; --d-mut:#97a3b5; --d-arrow:#6b7789;
+  --d-gate:#f0a23a; --d-gate-bg:#2a2114; --d-accent:#6c9bff; --d-fail:#f26b60;
+}
+:root[data-theme="light"] .arch-svg{
+  --d-band:#f1f3f7; --d-box:#ffffff; --d-store:#eef2fb; --d-stroke:#c3cbd9;
+  --d-fg:#10151f; --d-mut:#5b6678; --d-arrow:#8b96a8;
+  --d-gate:#ed8b00; --d-gate-bg:#fff6e8; --d-accent:#003da5; --d-fail:#da291c;
+}
+footer{border-top:1px solid var(--line); background:var(--surface)}
+footer .wrap{padding-block:2.2rem}
+.small{font-size:.86rem; color:var(--mut)}
+ul{margin:0; padding-left:1.1rem}
+li{margin-block:.3rem; color:var(--mut); font-size:.95rem}
+li strong{color:var(--fg)}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="col stack g16">
+      <div class="rule"></div>
+      <p class="eyebrow">MBTA GTFS-realtime · Redpanda · Spark · Iceberg · Trino</p>
+      <h1>Transit&nbsp;Lakehouse</h1>
+      <p class="lede">
+        A streaming lakehouse over live Boston transit data, built so that every
+        correctness claim it makes can be <em>checked</em> instead of asserted.
+        Idempotent backfill, late arrivals captured rather than dropped, Type&nbsp;2
+        schedule history, in-place schema evolution, a quality gate that quarantines
+        instead of crashing, and a compaction benchmark with the numbers attached.
+      </p>
+      <p class="small">
+        Every figure on this page was produced by the code in the repository against
+        the live feed. Nothing here is illustrative.
+      </p>
+      <!-- TODO: replace REPO_URL with the repository's address once it is
+           pushed. It appears here and once more in the footer; both are
+           marked, and `grep REPO_URL site/index.html` finds them. -->
+      <div class="links">
+        <a class="btn btn-primary" href="REPO_URL">Read the source</a>
+        <a class="btn" href="#parts">The seven hard parts</a>
+        <a class="btn" href="#run">Run it yourself</a>
+      </div>
+    </div>
+
+    <div class="figs">
+      <div class="fig"><b class="num">58,863</b><span>silver rows, deduplicated from 68,215 bronze</span></div>
+      <div class="fig"><b class="num">13.71%</b><span>of the feed repeats a key already seen</span></div>
+      <div class="fig"><b class="num">0.119%</b><span>arrive past the watermark — recorded, not dropped</span></div>
+      <div class="fig"><b class="num">5,287</b><span>historical dimension versions from real schedule drift</span></div>
+      <div class="fig"><b class="num">77.7%</b><span>lower query latency after compaction</span></div>
+      <div class="fig"><b class="num">75</b><span>tests: 52 unit, 23 dbt, all passing</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="run">
+  <div class="col shead">
+    <p class="eyebrow">How to check it</p>
+    <h2>Three commands, under five minutes</h2>
+  </div>
+  <div class="col stack g16">
+    <pre><span class="dim"># Docker Desktop, ~7 GB. Nothing else to install.</span>
+make up      <span class="dim"># core stack + Iceberg tables</span>
+make seed    <span class="dim"># 3 real static GTFS releases, as SCD2 dimensions</span>
+make stream  <span class="dim"># producer + bronze + silver</span></pre>
+    <p class="small">
+      <code>make doctor</code> runs first and checks the things that actually bite:
+      Docker's memory allocation, free disk, port conflicts, and whether the repo is
+      sitting in an iCloud or Dropbox folder where sync churn will eat your Spark
+      checkpoints. Then <code>make dbt</code> and open the dashboard on&nbsp;:8501.
+    </p>
+  </div>
+</section>
+
+<section id="architecture">
+  <div class="col shead">
+    <p class="eyebrow">What runs</p>
+    <h2>Architecture</h2>
+    <p class="lede">
+      Two protobuf feeds and a static schedule archive on the left; medallion
+      tables on Iceberg in the middle; dbt over Trino and a dashboard on the right.
+      The two arrows worth following are the dashed one running backwards from the
+      dimensions into the silver join — that is the as-of resolution — and the one
+      from bronze into the quality gate, which decides whether a batch is promoted
+      or quarantined.
+    </p>
+  </div>
+  <div class="arch">
+    <!-- diagram:start -->
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 560" role="img"
+         aria-labelledby="arch-title arch-desc" class="arch-svg">
+      <title id="arch-title">transit-lakehouse architecture</title>
+      <desc id="arch-desc">Left to right: two GTFS-realtime protobuf feeds and a static GTFS
+        archive; a Python producer into Redpanda; Spark Structured Streaming jobs for bronze
+        ingest, the quality gate, and the silver transforms; Iceberg tables on MinIO for bronze,
+        silver, Type 2 dimensions and quarantine; then dbt over Trino building gold, served by
+        Streamlit. Dimensions feed the silver join as of each event's service date, and the Spark
+        jobs emit OpenLineage events to Marquez.</desc>
+      <style>
+        .arch-svg {
+          --d-band: #f1f3f7; --d-box: #ffffff; --d-store: #eef2fb; --d-stroke: #c3cbd9;
+          --d-fg: #10151f; --d-mut: #5b6678; --d-arrow: #8b96a8;
+          --d-gate: #ed8b00; --d-gate-bg: #fff6e8; --d-accent: #003da5; --d-fail: #da291c;
+        }
+        @media (prefers-color-scheme: dark) {
+          .arch-svg {
+            --d-band: #151a23; --d-box: #1c222d; --d-store: #1a2231; --d-stroke: #333d4d;
+            --d-fg: #e8ecf3; --d-mut: #97a3b5; --d-arrow: #6b7789;
+            --d-gate: #f0a23a; --d-gate-bg: #2a2114; --d-accent: #6c9bff; --d-fail: #f26b60;
+          }
+        }
+        .arch-svg text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+        .b { fill: var(--d-band); }
+        .bh { fill: var(--d-mut); font-size: 9.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+        .box { fill: var(--d-box); stroke: var(--d-stroke); stroke-width: 1.25; }
+        .store { fill: var(--d-store); stroke: var(--d-stroke); stroke-width: 1.25; }
+        .gate { fill: var(--d-gate-bg); stroke: var(--d-gate); stroke-width: 1.5; }
+        .t { fill: var(--d-fg); font-size: 12.5px; font-weight: 650; }
+        .m { fill: var(--d-fg); font-size: 12px; font-weight: 650;
+             font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace; }
+        .s { fill: var(--d-mut); font-size: 10.5px;
+             font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace; }
+        .p { fill: var(--d-mut); font-size: 10.5px; }
+        .a  { stroke: var(--d-arrow); stroke-width: 1.5; fill: none; marker-end: url(#ah); }
+        .ad { stroke: var(--d-arrow); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#ah); }
+        .lab { fill: var(--d-mut); font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+        .lab-ok { fill: var(--d-accent); }
+        .lab-no { fill: var(--d-fail); }
+      </style>
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+                orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="var(--d-arrow)"/>
+        </marker>
+      </defs>
+
+      <!-- bands -->
+      <rect class="b" x="8"   y="36" width="150" height="500" rx="8"/>
+      <rect class="b" x="196" y="36" width="160" height="500" rx="8"/>
+      <rect class="b" x="394" y="36" width="96"  height="500" rx="8"/>
+      <rect class="b" x="528" y="36" width="172" height="500" rx="8"/>
+      <rect class="b" x="738" y="36" width="176" height="500" rx="8"/>
+      <rect class="b" x="952" y="36" width="170" height="500" rx="8"/>
+      <text class="bh" x="8"   y="26">MBTA · live</text>
+      <text class="bh" x="196" y="26">ingest</text>
+      <text class="bh" x="394" y="26">log</text>
+      <text class="bh" x="528" y="26">spark streaming</text>
+      <text class="bh" x="738" y="26">iceberg · minio</text>
+      <text class="bh" x="952" y="26">transform · serve</text>
+
+      <!-- band 1: source -->
+      <rect class="box" x="20" y="48" width="126" height="56" rx="6"/>
+      <text class="m" x="32" y="70">VehiclePositions</text>
+      <text class="s" x="32" y="88">790 vehicles / 20s</text>
+
+      <rect class="box" x="20" y="120" width="126" height="56" rx="6"/>
+      <text class="m" x="32" y="142">TripUpdates</text>
+      <text class="s" x="32" y="160">36k predictions</text>
+
+      <rect class="box" x="20" y="376" width="126" height="56" rx="6"/>
+      <text class="m" x="32" y="398">static GTFS</text>
+      <text class="s" x="32" y="416">1,003 releases</text>
+
+      <!-- band 2: ingest -->
+      <rect class="box" x="208" y="48" width="136" height="128" rx="6"/>
+      <text class="m" x="220" y="74">producer.py</text>
+      <text class="s" x="220" y="94">protobuf → JSON</text>
+      <text class="s" x="220" y="110">raw bytes kept</text>
+      <text class="s" x="220" y="126">conditional GET</text>
+      <text class="s" x="220" y="142">idempotent acks</text>
+      <text class="s" x="220" y="162">no dedup here</text>
+
+      <rect class="box" x="208" y="376" width="136" height="56" rx="6"/>
+      <text class="m" x="220" y="398">scd2 loader</text>
+      <text class="s" x="220" y="416">close out · insert</text>
+
+      <!-- band 3: redpanda -->
+      <rect class="store" x="406" y="48" width="72" height="128" rx="6"/>
+      <text class="t" x="442" y="98" text-anchor="middle">Red-</text>
+      <text class="t" x="442" y="114" text-anchor="middle">panda</text>
+      <text class="s" x="442" y="136" text-anchor="middle">6 parts</text>
+      <text class="s" x="442" y="150" text-anchor="middle">by vehicle</text>
+
+      <!-- band 4: spark -->
+      <rect class="box" x="540" y="48" width="148" height="56" rx="6"/>
+      <text class="m" x="552" y="70">bronze_ingest</text>
+      <text class="s" x="552" y="88">append only</text>
+
+      <rect class="gate" x="540" y="160" width="148" height="56" rx="6"/>
+      <text class="t" x="552" y="182">quality gate</text>
+      <text class="s" x="552" y="200">5 checks / batch</text>
+
+      <rect class="box" x="540" y="240" width="148" height="56" rx="6"/>
+      <text class="m" x="552" y="262">silver_dedup_join</text>
+      <text class="s" x="552" y="280">MERGE on natural key</text>
+
+      <rect class="box" x="540" y="320" width="148" height="48" rx="6"/>
+      <text class="m" x="552" y="342">silver_trip_updates</text>
+      <text class="s" x="552" y="358">explode · collapse</text>
+
+      <!-- band 5: lake -->
+      <rect class="store" x="750" y="48" width="152" height="56" rx="6"/>
+      <text class="m" x="762" y="70">bronze</text>
+      <text class="s" x="762" y="88">hours(ingest_ts)</text>
+
+      <rect class="store" x="750" y="160" width="152" height="56" rx="6"/>
+      <text class="m" x="762" y="182">quarantine</text>
+      <text class="s" x="762" y="200">late_events</text>
+
+      <rect class="store" x="750" y="240" width="152" height="128" rx="6"/>
+      <text class="m" x="762" y="262">silver</text>
+      <text class="s" x="762" y="282">vehicle_positions</text>
+      <text class="s" x="762" y="298">trip_stop_predictions</text>
+      <text class="s" x="762" y="322">days(event_timestamp)</text>
+      <text class="s" x="762" y="340">content_hash guards</text>
+      <text class="s" x="762" y="356">the replay</text>
+
+      <rect class="store" x="750" y="400" width="152" height="64" rx="6"/>
+      <text class="m" x="762" y="422">dim_routes · stops</text>
+      <text class="m" x="762" y="438">dim_trips</text>
+      <text class="s" x="762" y="456">valid_from · valid_to</text>
+
+      <!-- band 6: transform + serve -->
+      <rect class="box" x="964" y="240" width="146" height="56" rx="6"/>
+      <text class="t" x="976" y="262">dbt over Trino</text>
+      <text class="s" x="976" y="280">23 tests gate it</text>
+
+      <rect class="store" x="964" y="320" width="146" height="56" rx="6"/>
+      <text class="m" x="976" y="342">gold</text>
+      <text class="s" x="976" y="360">otp · headway · dwell</text>
+
+      <rect class="box" x="964" y="400" width="146" height="56" rx="6"/>
+      <text class="t" x="976" y="422">Streamlit</text>
+      <text class="s" x="976" y="440">Trino or DuckDB</text>
+
+      <rect class="box" x="750" y="490" width="152" height="46" rx="6"
+            stroke-dasharray="5 4"/>
+      <text class="t" x="762" y="512">Marquez</text>
+      <text class="s" x="762" y="528">OpenLineage events</text>
+
+      <!-- arrows -->
+      <path class="a" d="M146,76  H202"/>
+      <path class="a" d="M146,148 H202"/>
+      <path class="a" d="M146,404 H202"/>
+      <path class="a" d="M344,112 H400"/>
+      <path class="a" d="M478,76  H534"/>
+      <path class="a" d="M688,76  H744"/>
+
+      <!-- gate reads bronze, then promotes or quarantines -->
+      <path class="a" d="M826,104 V132 H614 V154"/>
+      <text class="lab" x="700" y="124" text-anchor="middle">reads every batch</text>
+      <path class="a" d="M688,188 H744"/>
+      <text class="lab lab-no" x="716" y="180" text-anchor="middle">fail</text>
+      <path class="a" d="M614,216 V234"/>
+      <text class="lab lab-ok" x="626" y="230">pass</text>
+
+      <path class="a" d="M688,268 H744"/>
+      <path class="a" d="M688,344 H744"/>
+
+      <!-- static schedule into the dimensions, and back out as an as-of join -->
+      <path class="a" d="M344,432 H744"/>
+      <path class="ad" d="M750,412 H514 V268 H534"/>
+      <text class="lab" x="528" y="404">as of service_date</text>
+
+      <path class="a" d="M902,268 H958"/>
+      <path class="a" d="M1037,296 V314"/>
+      <path class="a" d="M1037,376 V394"/>
+
+      <path class="ad" d="M664,368 V513 H744"/>
+      <text class="lab" x="674" y="486">every spark job</text>
+    </svg>
+    <!-- diagram:end -->
+  </div>
+  <p class="cap col">
+    Spark is here because more postings ask for it. Flink would genuinely be the
+    better tool for the streaming half — true event-time processing rather than
+    micro-batches — and the watermark discussion further down is partly a
+    consequence of that choice.
+  </p>
+</section>
+
+<section id="dirt">
+  <div class="col shead">
+    <p class="eyebrow">Why a live feed</p>
+    <h2>None of this dirt had to be invented</h2>
+    <p class="lede">
+      Measured from live polls, not assumed. A synthetic generator produces the
+      mess you thought to write down; an agency produces the mess you didn't.
+    </p>
+  </div>
+  <div class="tw col">
+    <table>
+      <tbody>
+        <tr><td>VehiclePositions</td><td class="n">~790 vehicles / poll</td><td>87 KB, ≈3.4M events/day at 20s</td></tr>
+        <tr><td>TripUpdates</td><td class="n">~2,100 trips</td><td>~36,000 stop-time updates per poll, 1.0 MB</td></tr>
+        <tr><td>Duplicate rate</td><td class="n">13.71%</td><td>bronze rows repeating a <code>(vehicle_id, event_timestamp)</code></td></tr>
+        <tr><td>Report staleness</td><td class="n">p50 7s · p95 54s</td><td>max 12,641s — one vehicle published 3.5 hours stale</td></tr>
+        <tr><td>Trips absent from the schedule</td><td class="n">6.7%</td><td>shuttles and <code>ADDED</code> trips</td></tr>
+        <tr><td>Predictions with no arrival or departure</td><td class="n">4.16%</td><td>2,467 of 59,251 — <code>SKIPPED</code> stops</td></tr>
+        <tr><td>GPS outliers</td><td class="n">0.024%</td><td>peaking at 85.4 m/s implied — a real teleport</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap col">
+    LA Metro was checked first, as the brief asked. Its static GTFS is public but
+    its realtime feed sits behind Swiftly and needs a key, so it fails the "runs
+    with no signup" test. MBTA was the better source anyway: it publishes
+    <strong>1,003 dated static archives</strong>, which makes the
+    slowly-changing-dimension problem real rather than invented for the demo.
+  </p>
+</section>
+
+<section id="parts">
+  <div class="col shead">
+    <p class="eyebrow">The point of the project</p>
+    <h2>Seven hard parts</h2>
+    <p class="lede">
+      Each one states a claim and then shows the output that settles it. The
+      commands are in the repository and produce these numbers on a laptop.
+    </p>
+  </div>
+
+  <div class="parts">
+
+    <article class="part">
+      <header><span class="pn">01</span><h3>Idempotent backfill</h3></header>
+      <p>
+        <code>make prove-idempotent</code> replays a full bronze partition through
+        silver twice and diffs the result. The claim is stronger than "the row
+        count matched": silver carries a <code>content_hash</code> over every
+        meaningful column and the <code>MERGE</code> only updates
+        <code>WHEN MATCHED AND t.content_hash &lt;&gt; s.content_hash</code>, so a
+        replay of identical data rewrites <strong>zero files</strong>.
+      </p>
+      <pre>idempotent backfill proof — silver.vehicle_positions for 2026-08-27
+  pass 1  rows=25656  vehicles=820  checksum=54694822034027   (9.9s)
+          snapshot 4106688565951746207  <span class="hi">added_records=0  deleted_records=0</span>
+  pass 2  rows=25656  vehicles=820  checksum=54694822034027   (4.4s)
+          snapshot 8887439076671196506  <span class="hi">added_records=0  deleted_records=0</span>
+  checks
+    [<span class="ok">PASS</span>] row count unchanged                    25656 -> 25656
+    [<span class="ok">PASS</span>] content checksum unchanged             54694822034027
+    [<span class="ok">PASS</span>] second pass added no records           added_records=0
+    [<span class="ok">PASS</span>] second pass deleted no records         deleted_records=0
+    [<span class="ok">PASS</span>] both passes read the same bronze rows  29824 vs 29824
+  <span class="ok">IDEMPOTENT</span></pre>
+      <p>
+        The third and fourth checks are the ones that matter — "the same number of
+        rows with a fresh <code>processed_at</code>" would pass a naive row-count
+        check while doubling storage on every replay. Backfill deliberately calls
+        the same <code>process_batch</code> the streaming job calls, because the
+        moment those paths diverge is the moment a reprocessed day stops matching a
+        streamed day, and nobody notices until a number is wrong in a meeting.
+      </p>
+      <p>
+        <strong>One honest qualification.</strong> The transform is idempotent but
+        not stateless: detecting a GPS teleport needs each vehicle's previous
+        position, which usually lives in an earlier batch, so silver reads its own
+        last known position back. Replaying a partition twice in a row is a no-op.
+        Replaying it <em>after a later partition lands</em> legitimately refines the
+        boundary rows — 100 of 26,143 on the first pass, zero on the second.
+        Converging, not drifting.
+      </p>
+    </article>
+
+    <article class="part">
+      <header><span class="pn">02</span><h3>Late and out-of-order events</h3></header>
+      <p>
+        <strong>0.119%</strong> of events arrive beyond the 10-minute watermark —
+        70 of 58,863 — and all of them are written to
+        <code>silver.late_events</code> with their lateness <em>and still merged</em>.
+        Nothing is silently dropped. The split is itself informative: 21 on the full
+        service day (0.036%) against 49 in the single post-midnight hour (4.6%),
+        where the feed is thin and the agency's own publishing slows down.
+      </p>
+      <p>
+        Lateness is <strong>arrival lag</strong> — <code>ingest_ts − event_timestamp</code>
+        — not distance from the batch maximum. That distinction was a real bug: the
+        batch-relative definition marked 16,608 of 20,730 rows (80%) as late when
+        replaying two hours at once, purely because the batch outspanned the
+        watermark. It said nothing about the data. Arrival lag means the same thing
+        in a 30-second micro-batch and in a full-day backfill.
+      </p>
+    </article>
+
+    <article class="part">
+      <header><span class="pn">03</span><h3>Type 2 history on the static schedule</h3></header>
+      <p>
+        Three real MBTA releases (2026-08-07 → 08-10 → 08-12) produce genuine drift,
+        so an event in March joins March's route definition rather than today's.
+      </p>
+      <div class="tw">
+        <table>
+          <thead><tr><th>dimension</th><th class="n">rows</th><th class="n">current</th><th class="n">historical</th><th class="n">entities</th></tr></thead>
+          <tbody>
+            <tr><td><code>dim_routes</code></td><td class="n">436</td><td class="n">399</td><td class="n">37</td><td class="n">400</td></tr>
+            <tr><td><code>dim_stops</code></td><td class="n">10,321</td><td class="n">10,297</td><td class="n">24</td><td class="n">10,298</td></tr>
+            <tr><td><code>dim_trips</code></td><td class="n">94,306</td><td class="n">89,080</td><td class="n">5,226</td><td class="n">92,568</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <pre>route Shuttle-AirportHaymarketExpress — 2 versions in the dimension
+  valid_from   valid_to     is_current  route_sort_order  row_hash
+  2026-08-07   2026-08-09   false       62621             24f6d6175a3a
+  2026-08-10   NULL         true        62620             3f9023c74441
+
+as-of resolution
+  probe_date   route_sort_order  resolved_hash
+  2026-08-07   62621             24f6d6175a3a
+  2026-08-10   62620             3f9023c74441
+
+every probe date resolves to exactly one version
+  probe_dates  resolving_to_exactly_one  ambiguous_or_unresolved
+  <span class="hi">436</span>          <span class="hi">436</span>                       <span class="hi">0</span></pre>
+      <p>
+        That last table is the one that matters. A dimension can look perfectly
+        reasonable and still contain a date that resolves to two rows, or to none.
+        Four invariants are asserted in dbt on every run: zero keys with two current
+        rows, zero overlapping windows, zero inverted windows, zero silver rows
+        matching a closed version.
+      </p>
+      <p>
+        Change detection uses a SHA-256 hash over the tracked attributes, joined
+        with ASCII unit separator <code>0x1f</code> and nulls as <code>0x00</code>.
+        Neither byte can occur in a GTFS text field, so <code>("ab","c")</code>
+        cannot collide with <code>("a","bc")</code> and merge two genuinely
+        different definitions into one version. There is a test for exactly that.
+      </p>
+    </article>
+
+    <article class="part">
+      <header><span class="pn">04</span><h3>Schema evolution</h3></header>
+      <p>
+        The evolved field is real rather than invented: MBTA populates
+        <code>multi_carriage_details</code> — per-carriage occupancy — on
+        GTFS-realtime for multi-car trains, and the v1 decoder deliberately does
+        not emit it.
+      </p>
+      <pre>before   columns=32  data_files=11  records=68215  snapshots=1
+  1. ALTER TABLE ADD COLUMN
+     [<span class="ok">PASS</span>] metadata-only: no data files rewritten (11 -> 11)
+  2. partitions written before the column existed
+     v1 rows: 66,577 (0 non-null in `multi_carriage_details`)
+     v2 rows:  1,638 (165 non-null in `multi_carriage_details`)
+     [<span class="ok">PASS</span>] rows written before the column existed read as NULL
+     [<span class="ok">PASS</span>] rows written after it carry real data, no migration</pre>
+      <p>
+        Both schema versions coexist in one table with no migration and no backfill.
+        Downstream dbt models keep running because they select named columns rather
+        than <code>SELECT *</code> into a fixed contract, and Iceberg resolves
+        columns by <strong>field ID</strong> rather than position — which is why old
+        files read back correctly instead of shifting every column one to the left,
+        the way a positional Hive schema would.
+      </p>
+    </article>
+
+    <article class="part">
+      <header><span class="pn">05</span><h3>Exactly-once, and precisely where it breaks</h3></header>
+      <p>
+        <strong>Bronze is at-least-once. Silver is idempotent by construction. The
+        combination converges.</strong> That is the honest claim; "exactly-once"
+        without qualification would not be.
+      </p>
+      <p>
+        Structured Streaming writes planned Kafka offsets to <code>offsets/N</code>
+        <em>before</em> executing batch N, and <code>commits/N</code> after the sink
+        commits. The Iceberg append and the checkpoint commit are two separate
+        writes with no shared transaction. If the process dies after Iceberg commits
+        but before <code>commits/N</code> lands, the restart re-executes batch N and
+        appends those rows a second time. That is a real duplicate — which is why
+        every bronze row carries <code>(kafka_partition, kafka_offset)</code>, and
+        why silver's <code>MERGE</code> on the natural key is what actually makes the
+        pipeline converge rather than the checkpoint.
+      </p>
+      <p>
+        It can also break at the producer — <code>enable.idempotence</code> removes
+        broker-side retry duplicates, but a crash between <code>produce()</code> and
+        <code>flush()</code> loses whatever was buffered, and the feed is a live
+        window — and at the feed itself, which re-reports unchanged vehicles at a
+        13.71% rate. No delivery guarantee addresses that one; only the dedup does.
+      </p>
+    </article>
+
+    <article class="part">
+      <header><span class="pn">06</span><h3>Quality gates that quarantine</h3></header>
+      <p>
+        A failing batch is written whole to <code>silver.quarantine</code> with the
+        metric, the threshold and a sample of offending rows, recorded in
+        <code>ops.quality_runs</code>, withheld from silver —
+        <strong>and the pipeline keeps running</strong>. Failing the job instead
+        means one bad 30-second window stops every downstream table, and the
+        on-call response to that is invariably to disable the check.
+      </p>
+      <pre>batch  2026-08-27  (29,824 rows, run 1ad5bc66)
+SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
+  [<span class="no">FAIL</span>] null_trip_id_pct       observed    40.1723  &lt;= 5.0
+  [<span class="ok">PASS</span>] stale_pct              observed     3.9130  &lt;= 25.0
+  [<span class="ok">PASS</span>] null_position_pct      observed     0.0000  &lt;= 5.0
+  [<span class="ok">PASS</span>] null_vehicle_id_pct    observed     0.0000  &lt;= 1.0
+  [<span class="ok">PASS</span>] min_row_count          observed 29824.0000  &gt;= 1.0
+<span class="no">QUARANTINED</span> — batch withheld from silver, pipeline continues</pre>
+      <p>
+        The degradation is applied to an in-memory copy of a real batch — bronze is
+        never modified — and the record is tagged <code>SIMULATED</code> so it can
+        never be mistaken for a live incident. Every check of every run is recorded,
+        passing ones included: a gate that logs only its failures cannot answer "was
+        this check even running last Tuesday?", which is the question that gets asked
+        after a bad number ships. Releasing a quarantined batch is a deliberate act,
+        which makes the table an audit trail rather than a dead-letter queue nobody
+        reads.
+      </p>
+    </article>
+
+    <article class="part">
+      <header><span class="pn">07</span><h3>Small-file compaction</h3></header>
+      <div class="tw">
+        <table>
+          <thead><tr><th></th><th class="n">data files</th><th class="n">avg size</th><th class="n">total</th><th class="n">median query</th></tr></thead>
+          <tbody>
+            <tr><td>before</td><td class="n">120</td><td class="n">68.4 KB</td><td class="n">8.01 MB</td><td class="n">937.4 ms</td></tr>
+            <tr><td>after</td><td class="n">2</td><td class="n">2,396.6 KB</td><td class="n">4.68 MB</td><td class="n">208.7 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        <strong>77.7% lower median latency, 4.5×</strong>, and total size fell
+        because larger row groups compress better. The benchmark first
+        <em>reproduces</em> the fragmentation a 30-second trigger produces, writing
+        real silver rows through the ordinary Iceberg writer in 60 sequential
+        commits — same code path, same commit-per-batch behaviour, compressed in
+        wall-clock time. Those 60 commits yield 120 files because silver spans two
+        service-date partitions and each commit writes into both, which is exactly
+        how small-file counts multiply as partitions accumulate.
+      </p>
+      <p>
+        Each phase is timed seven times with the cache cleared; medians are reported
+        because a single cold/warm pair mostly measures the page cache. The cost is
+        <strong>per file, not per row</strong>: at 58,863 rows the data is trivial
+        and the 120 files are the entire cost.
+      </p>
+    </article>
+
+  </div>
+</section>
+
+<section id="gold">
+  <div class="col shead">
+    <p class="eyebrow">What comes out</p>
+    <h2>Gold marts</h2>
+    <p class="lede">
+      Built by dbt over Trino in 6.2&nbsp;seconds. On-time performance is measured
+      against the schedule release that was in force on each trip's own service
+      date, not against today's timetable — joining to today's would silently
+      re-baseline every historical number each time the agency republishes.
+    </p>
+  </div>
+
+  <div class="col stack g16" style="max-width:none">
+    <div class="figs" style="margin-top:0">
+      <div class="fig"><b class="num">51.8%</b><span>on time across 15,574 observed arrivals</span></div>
+      <div class="fig"><b class="num">3,092</b><span>early · 4,417 late · 1 min early to 5 min late counts as on time</span></div>
+      <div class="fig"><b class="num">7.6%</b><span>of 9,666 headways are bunched</span></div>
+      <div class="fig"><b class="num">10,937</b><span>single-ping stop visits, counted apart from 5,116 measurable dwells</span></div>
+    </div>
+
+    <h3 style="margin-top:.8rem">On-time performance by route</h3>
+    <p class="small" style="max-width:46rem">
+      Every route with at least 100 observed arrivals, drawn to scale. Rapid-transit
+      lines carry the MBTA's own signage colours; buses are grey. The Green Line's
+      branches cluster at the bottom and the 64 bus is last, which is how those
+      routes actually behave — a result that looks right is weak evidence, but a
+      result that looks wrong is strong evidence, and this one stopped looking wrong
+      only after the timezone bug below was fixed.
+    </p>
+    <div class="chart">
+    <div class="bar rt" style="--c:#ED8B00" title="Orange: 99.1% of 115 observed arrivals"><span class="r">Orange</span><span class="t"><i style="width:99.1%;background:#ED8B00"></i></span><span class="v">99.1</span></div>
+    <div class="bar" title="45: 68.5% of 111 observed arrivals"><span class="r">45</span><span class="t"><i style="width:68.5%"></i></span><span class="v">68.5</span></div>
+    <div class="bar" title="216: 64.4% of 101 observed arrivals"><span class="r">216</span><span class="t"><i style="width:64.4%"></i></span><span class="v">64.4</span></div>
+    <div class="bar" title="110: 64.1% of 217 observed arrivals"><span class="r">110</span><span class="t"><i style="width:64.1%"></i></span><span class="v">64.1</span></div>
+    <div class="bar" title="86: 63.9% of 119 observed arrivals"><span class="r">86</span><span class="t"><i style="width:63.9%"></i></span><span class="v">63.9</span></div>
+    <div class="bar" title="23: 63.6% of 283 observed arrivals"><span class="r">23</span><span class="t"><i style="width:63.6%"></i></span><span class="v">63.6</span></div>
+    <div class="bar rt" style="--c:#003DA5" title="Blue: 61.9% of 265 observed arrivals"><span class="r">Blue</span><span class="t"><i style="width:61.9%;background:#003DA5"></i></span><span class="v">61.9</span></div>
+    <div class="bar" title="22: 61.6% of 297 observed arrivals"><span class="r">22</span><span class="t"><i style="width:61.6%"></i></span><span class="v">61.6</span></div>
+    <div class="bar" title="9: 59.9% of 267 observed arrivals"><span class="r">9</span><span class="t"><i style="width:59.9%"></i></span><span class="v">59.9</span></div>
+    <div class="bar rt" style="--c:#00843D" title="Green-D: 59.4% of 342 observed arrivals"><span class="r">Green-D</span><span class="t"><i style="width:59.4%;background:#00843D"></i></span><span class="v">59.4</span></div>
+    <div class="bar" title="71: 57.8% of 147 observed arrivals"><span class="r">71</span><span class="t"><i style="width:57.8%"></i></span><span class="v">57.8</span></div>
+    <div class="bar" title="101: 57.7% of 142 observed arrivals"><span class="r">101</span><span class="t"><i style="width:57.7%"></i></span><span class="v">57.7</span></div>
+    <div class="bar" title="31: 57.5% of 153 observed arrivals"><span class="r">31</span><span class="t"><i style="width:57.5%"></i></span><span class="v">57.5</span></div>
+    <div class="bar" title="96: 56.9% of 123 observed arrivals"><span class="r">96</span><span class="t"><i style="width:56.9%"></i></span><span class="v">56.9</span></div>
+    <div class="bar" title="15: 56.3% of 309 observed arrivals"><span class="r">15</span><span class="t"><i style="width:56.3%"></i></span><span class="v">56.3</span></div>
+    <div class="bar" title="104: 55.9% of 254 observed arrivals"><span class="r">104</span><span class="t"><i style="width:55.9%"></i></span><span class="v">55.9</span></div>
+    <div class="bar" title="215: 55.9% of 118 observed arrivals"><span class="r">215</span><span class="t"><i style="width:55.9%"></i></span><span class="v">55.9</span></div>
+    <div class="bar rt" style="--c:#7C878E" title="749: 55.8% of 163 observed arrivals"><span class="r">749</span><span class="t"><i style="width:55.8%;background:#7C878E"></i></span><span class="v">55.8</span></div>
+    <div class="bar" title="83: 55.7% of 106 observed arrivals"><span class="r">83</span><span class="t"><i style="width:55.7%"></i></span><span class="v">55.7</span></div>
+    <div class="bar" title="240: 55.0% of 149 observed arrivals"><span class="r">240</span><span class="t"><i style="width:55.0%"></i></span><span class="v">55.0</span></div>
+    <div class="bar" title="70: 54.6% of 196 observed arrivals"><span class="r">70</span><span class="t"><i style="width:54.6%"></i></span><span class="v">54.6</span></div>
+    <div class="bar" title="32: 53.4% of 238 observed arrivals"><span class="r">32</span><span class="t"><i style="width:53.4%"></i></span><span class="v">53.4</span></div>
+    <div class="bar rt" style="--c:#DA291C" title="Red: 52.6% of 390 observed arrivals"><span class="r">Red</span><span class="t"><i style="width:52.6%;background:#DA291C"></i></span><span class="v">52.6</span></div>
+    <div class="bar" title="34E: 52.5% of 162 observed arrivals"><span class="r">34E</span><span class="t"><i style="width:52.5%"></i></span><span class="v">52.5</span></div>
+    <div class="bar" title="66: 48.8% of 389 observed arrivals"><span class="r">66</span><span class="t"><i style="width:48.8%"></i></span><span class="v">48.8</span></div>
+    <div class="bar" title="36: 48.5% of 132 observed arrivals"><span class="r">36</span><span class="t"><i style="width:48.5%"></i></span><span class="v">48.5</span></div>
+    <div class="bar" title="28: 48.3% of 331 observed arrivals"><span class="r">28</span><span class="t"><i style="width:48.3%"></i></span><span class="v">48.3</span></div>
+    <div class="bar" title="87: 48.3% of 143 observed arrivals"><span class="r">87</span><span class="t"><i style="width:48.3%"></i></span><span class="v">48.3</span></div>
+    <div class="bar" title="16: 48.0% of 229 observed arrivals"><span class="r">16</span><span class="t"><i style="width:48.0%"></i></span><span class="v">48.0</span></div>
+    <div class="bar" title="222: 48.0% of 100 observed arrivals"><span class="r">222</span><span class="t"><i style="width:48.0%"></i></span><span class="v">48.0</span></div>
+    <div class="bar rt" style="--c:#7C878E" title="743: 47.7% of 111 observed arrivals"><span class="r">743</span><span class="t"><i style="width:47.7%;background:#7C878E"></i></span><span class="v">47.7</span></div>
+    <div class="bar" title="77: 46.7% of 261 observed arrivals"><span class="r">77</span><span class="t"><i style="width:46.7%"></i></span><span class="v">46.7</span></div>
+    <div class="bar" title="1: 46.1% of 271 observed arrivals"><span class="r">1</span><span class="t"><i style="width:46.1%"></i></span><span class="v">46.1</span></div>
+    <div class="bar" title="111: 45.9% of 353 observed arrivals"><span class="r">111</span><span class="t"><i style="width:45.9%"></i></span><span class="v">45.9</span></div>
+    <div class="bar" title="116: 45.7% of 291 observed arrivals"><span class="r">116</span><span class="t"><i style="width:45.7%"></i></span><span class="v">45.7</span></div>
+    <div class="bar" title="73: 45.6% of 158 observed arrivals"><span class="r">73</span><span class="t"><i style="width:45.6%"></i></span><span class="v">45.6</span></div>
+    <div class="bar rt" style="--c:#00843D" title="Green-C: 44.3% of 307 observed arrivals"><span class="r">Green-C</span><span class="t"><i style="width:44.3%;background:#00843D"></i></span><span class="v">44.3</span></div>
+    <div class="bar" title="47: 44.2% of 113 observed arrivals"><span class="r">47</span><span class="t"><i style="width:44.2%"></i></span><span class="v">44.2</span></div>
+    <div class="bar rt" style="--c:#00843D" title="Green-B: 43.4% of 417 observed arrivals"><span class="r">Green-B</span><span class="t"><i style="width:43.4%;background:#00843D"></i></span><span class="v">43.4</span></div>
+    <div class="bar" title="57: 43.3% of 289 observed arrivals"><span class="r">57</span><span class="t"><i style="width:43.3%"></i></span><span class="v">43.3</span></div>
+    <div class="bar" title="109: 42.8% of 360 observed arrivals"><span class="r">109</span><span class="t"><i style="width:42.8%"></i></span><span class="v">42.8</span></div>
+    <div class="bar" title="10: 41.3% of 121 observed arrivals"><span class="r">10</span><span class="t"><i style="width:41.3%"></i></span><span class="v">41.3</span></div>
+    <div class="bar" title="442: 41.0% of 117 observed arrivals"><span class="r">442</span><span class="t"><i style="width:41.0%"></i></span><span class="v">41.0</span></div>
+    <div class="bar" title="21: 39.8% of 108 observed arrivals"><span class="r">21</span><span class="t"><i style="width:39.8%"></i></span><span class="v">39.8</span></div>
+    <div class="bar" title="455: 38.5% of 156 observed arrivals"><span class="r">455</span><span class="t"><i style="width:38.5%"></i></span><span class="v">38.5</span></div>
+    <div class="bar" title="11: 38.4% of 112 observed arrivals"><span class="r">11</span><span class="t"><i style="width:38.4%"></i></span><span class="v">38.4</span></div>
+    <div class="bar" title="39: 37.7% of 247 observed arrivals"><span class="r">39</span><span class="t"><i style="width:37.7%"></i></span><span class="v">37.7</span></div>
+    <div class="bar rt" style="--c:#00843D" title="Green-E: 37.0% of 470 observed arrivals"><span class="r">Green-E</span><span class="t"><i style="width:37.0%;background:#00843D"></i></span><span class="v">37.0</span></div>
+    <div class="bar" title="8: 36.6% of 131 observed arrivals"><span class="r">8</span><span class="t"><i style="width:36.6%"></i></span><span class="v">36.6</span></div>
+    <div class="bar" title="64: 35.4% of 113 observed arrivals"><span class="r">64</span><span class="t"><i style="width:35.4%"></i></span><span class="v">35.4</span></div>
+    </div>
+    <div class="axis col" style="max-width:none"><span>0%</span><span>on time</span><span>100%</span></div>
+    <p class="cap">
+      Orange at 99.1% over 115 arrivals is a thin sample on one line for part of one
+      evening, not a claim that the Orange Line is nearly perfect. The honest reading
+      of this chart is the shape, not any single bar.
+    </p>
+  </div>
+</section>
+
+<section id="serving">
+  <div class="col shead">
+    <p class="eyebrow">Serving</p>
+    <h2>Running the dashboard without the stack</h2>
+    <p class="lede">
+      The dashboard is the only part of this project that can be shown rather than
+      described, and it needed Trino, Nessie, MinIO and Spark behind it. Nothing
+      free hosts seven gigabytes of containers, and a portfolio link that only works
+      on the author's laptop is not a link.
+    </p>
+  </div>
+  <div class="col stack g16" style="max-width:none">
+    <div class="tw" style="max-width:46rem">
+      <table>
+        <thead><tr><th></th><th>live</th><th>snapshot</th></tr></thead>
+        <tbody>
+          <tr><td>engine</td><td>Trino over Iceberg</td><td>DuckDB, in process</td></tr>
+          <tr><td>data</td><td>whatever the pipeline wrote</td><td>frozen Parquet, in the repo</td></tr>
+          <tr><td>needs</td><td>the container stack</td><td>nothing</td></tr>
+          <tr><td>size</td><td>—</td><td class="n">616 KB, 11 tables</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="col" style="color:var(--mut)">
+      The SQL is written <strong>once</strong>, in the subset both engines accept:
+      <code>count(*) filter (where …)</code> rather than Trino's
+      <code>count_if</code>, no catalog prefix, explicit casts around every
+      division. The hosted copy imports the same dashboard module rather than
+      reimplementing it, and the page says on every load which backend answered and
+      when the snapshot was taken. A frozen number presented as a live one is the
+      exact dishonesty the rest of this project is built to avoid.
+    </p>
+    <p class="col" style="color:var(--mut)">
+      And something has to check that. <code>make verify-snapshot</code> runs every
+      query through both engines and compares positionally — same shape, same
+      columns, same values in the same order:
+    </p>
+    <pre style="max-width:46rem">  [<span class="ok">PASS</span>] BUNCHING_TOTAL        [<span class="ok">PASS</span>] HEADWAY_WORST
+  [<span class="ok">PASS</span>] BUNCHING_WORST        [<span class="ok">PASS</span>] LAYER_COUNTS
+  [<span class="ok">PASS</span>] DATA_QUALITY_DAILY    [<span class="ok">PASS</span>] OTP_BY_ROUTE
+  [<span class="ok">PASS</span>] DIM_VERSIONS          [<span class="ok">PASS</span>] OTP_TOTALS
+  [<span class="ok">PASS</span>] DWELL_TOP             [<span class="ok">PASS</span>] QUALITY_RUNS
+  [<span class="ok">PASS</span>] FEED_VERSIONS         [<span class="ok">PASS</span>] QUARANTINE
+
+  <span class="ok">IDENTICAL</span> — 12 queries, both engines, same rows in the same order</pre>
+    <p class="cap col">
+      It earned its keep on the first run. See bug four.
+    </p>
+  </div>
+</section>
+
+<section id="bugs">
+  <div class="col shead">
+    <p class="eyebrow">Found by checking output, not by reasoning about it</p>
+    <h2>Five bugs worth admitting to</h2>
+    <p class="lede">
+      Every one of these passed code review in my own head. The only reason any of
+      them surfaced is that something compared a number against something else.
+    </p>
+  </div>
+  <div class="bugs col">
+
+    <div class="bug">
+      <h3>On-time performance read 0% on every route</h3>
+      <p>
+        With a mean delay of about 14,700 seconds — which is Boston's UTC-4 offset
+        wearing a trenchcoat. GTFS times are <em>local clock times</em> and were
+        being treated as UTC. They are now converted noon-minus-12h per the GTFS
+        spec, which is DST-safe, using <code>agency_timezone</code> read from
+        <code>agency.txt</code> rather than a hardcoded zone — because hardcoding it
+        works right up until the repo is pointed at a different agency.
+      </p>
+    </div>
+
+    <div class="bug">
+      <h3><code>service_date</code> fell back to the UTC calendar date</h3>
+      <p>
+        The same mistake, one layer down, and far better hidden. GTFS-realtime
+        usually supplies <code>trip.start_date</code>, which <em>is</em> the service
+        day. When the feed omits it, the fallback took the UTC date — so every event
+        between 20:00 local and midnight was filed under the <em>next</em> service
+        date and joined to the next release's route definitions. It affected
+        <strong>36 of 26,143 rows</strong>, which is exactly how a timezone bug
+        survives: never zero, too small to notice, wrong in the one direction nobody
+        checks.
+      </p>
+    </div>
+
+    <div class="bug">
+      <h3><code>late_events</code> was the one table that wasn't idempotent</h3>
+      <p>
+        It was written with <code>append()</code>, so replaying a bronze partition
+        re-recorded every late row in it. After a few replays the table held
+        <strong>480 rows for 70 distinct events</strong>, and the headline "X% of
+        events arrive beyond the watermark" was measuring how many times I had
+        reprocessed the data. A side-output table is still a table: it now takes the
+        same <code>MERGE</code> on the same natural key as silver, and the dbt test
+        that would have caught it on day one now exists, mirroring the silver one
+        that had been there all along.
+      </p>
+    </div>
+
+    <div class="bug">
+      <h3>The two dashboard backends disagreed about the top 25 routes</h3>
+      <p>
+        <code>order by arrivals desc limit 25</code> has no tiebreak, so Trino and
+        DuckDB picked a different 25 among equal arrival counts. The hosted
+        dashboard would have shown a different leaderboard than the local one and
+        nothing else would have noticed. Every <code>LIMIT</code> query now carries
+        a deterministic tiebreak, and a test asserts they keep one.
+      </p>
+    </div>
+
+    <div class="bug">
+      <h3>1,953 dimension rows with <code>valid_to</code> before <code>valid_from</code></h3>
+      <p>
+        Genuinely corrupt Type 2 history, caught by a dbt invariant. A forced reload
+        re-applied the oldest release onto dimensions that had already advanced to
+        the newest, so the close-out stamped <code>valid_to = 2026-08-06</code> on
+        rows whose <code>valid_from</code> was <code>2026-08-12</code>. The close-out
+        now only closes rows whose <code>valid_from</code> predates the incoming
+        release, which makes out-of-order replay safe rather than merely
+        discouraged. This is the best argument in the repository for asserting
+        invariants instead of eyeballing a dimension that looks fine.
+      </p>
+    </div>
+
+  </div>
+  <p class="cap col">
+    One more that turned out not to be a bug: a dbt test failed on seven
+    non-positive headways. All were exactly zero — four distinct vehicles reporting
+    <code>STOPPED_AT</code> the same stop in the same poll. Zero headway is real at
+    20-second resolution and is maximal bunching, which the bunching model correctly
+    flags. The test now asserts only non-negativity; a negative value would mean the
+    ordering assumption broke.
+  </p>
+</section>
+
+<section id="defend">
+  <div class="col shead">
+    <p class="eyebrow">Questions I expect</p>
+    <h2>Things I'd defend in an interview</h2>
+  </div>
+  <div class="qa col">
+
+    <div>
+      <h3>Iceberg over Delta or Hudi</h3>
+      <p>
+        Engine neutrality above all: Spark writes and Trino reads the same tables
+        through one REST catalog, with no Hive Metastore and no engine-specific
+        writer. Hidden partitioning means <code>hours(ingest_ts)</code> is a table
+        property rather than a column every query must remember to filter on, and
+        the partition spec can change without rewriting history. Delta has the
+        better Spark-native story and <code>OPTIMIZE ZORDER</code> is genuinely
+        good, but it is happiest inside Databricks and the Trino side is weaker.
+        Hudi is the right answer when upsert throughput on a primary key is the
+        dominant cost — its merge-on-read design is built for exactly that — but
+        its operational surface is a lot to take on and its ecosystem support is
+        the thinnest of the three. For a pipeline that is mostly appends with a
+        moderate upsert rate, read by two engines, Iceberg is the least-regret
+        choice.
+      </p>
+    </div>
+
+    <div>
+      <h3>Why watermarking trades completeness for latency</h3>
+      <p>
+        A watermark is a bet that nothing older than <em>N</em> will still arrive.
+        It buys bounded state: without it, a streaming aggregation must keep every
+        window open forever in case a straggler shows up. The cost is that anything
+        past the frontier is refused — you get an answer sooner, computed on less
+        data. This pipeline upserts with <code>MERGE</code> rather than aggregating,
+        so its state is <em>the table</em>, not the JVM heap. It <em>can</em> accept
+        a late event correctly, so refusing one would discard good data for no
+        benefit. The watermark here doesn't gate correctness; it classifies. With a
+        Flink job doing true event-time windowed aggregation, the trade-off would be
+        unavoidable rather than sidestepped.
+      </p>
+    </div>
+
+    <div>
+      <h3>What happens to an in-flight query during compaction</h3>
+      <p>
+        Nothing. <code>rewrite_data_files</code> commits a <em>new snapshot</em>
+        pointing at the new files; a query that started earlier keeps reading the
+        snapshot it resolved at start, from files that still exist. Iceberg readers
+        pin a snapshot id for the life of the query. The danger is the
+        <em>second</em> step: <code>expire_snapshots</code> deletes files that only
+        expired snapshots reference, so a retention window shorter than your
+        longest-running query will delete files out from under it. That is why
+        compaction runs rewrite → rewrite_manifests → expire in that order with a
+        24-hour default retention, and why compaction alone makes a table
+        temporarily <em>bigger</em>: nothing is reclaimed until expiry.
+      </p>
+    </div>
+
+    <div>
+      <h3>Why GPS outliers are flagged and not dropped</h3>
+      <p>
+        Dropping them silently shrinks the denominator of every coverage metric and
+        hides a real feed problem. If a vehicle starts teleporting because an AVL
+        unit is failing, that is an operational fact someone should see — not
+        something the pipeline should quietly launder into clean-looking data. So
+        silver stores the flag, the reason, the implied speed and the distance from
+        the previous ping, and <strong>gold</strong> decides what to exclude, in SQL
+        that stays visible. Detecting it at all requires each vehicle's previous
+        position, which usually lives in a previous batch — without reading that
+        back, the first ping of every vehicle in every batch looks like a teleport.
+      </p>
+    </div>
+
+  </div>
+</section>
+
+<section id="limits">
+  <div class="col shead">
+    <p class="eyebrow">What this is not</p>
+    <h2>Known limits</h2>
+  </div>
+  <ul class="col">
+    <li><strong>One agency, one box.</strong> Sized for a laptop: <code>local[*]</code> Spark, one Redpanda broker, no HA anywhere.</li>
+    <li><strong>Dwell resolution</strong> is bounded below by the ~20s poll interval, so sub-20s dwells are indistinguishable. Two thirds of observed stop visits are single-ping for exactly that reason, and they are counted separately rather than averaged in as zeros.</li>
+    <li><strong>Arrival inference.</strong> GTFS-realtime has no "arrived" event; arrivals are the first <code>STOPPED_AT</code> ping of a contiguous run, and on-time performance inherits that approximation.</li>
+    <li><strong>The schedule timetable is a per-release snapshot</strong>, not row-versioned. 2.2M rows per release makes Type 2 disproportionate, and the release validity window already answers "which schedule was in force".</li>
+    <li><strong>The window is short.</strong> Roughly seven hours of live feed across two service dates. Every ratio on this page is honest about what it measured, but a day is not a month.</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap col stack g12">
+    <div class="rule"></div>
+    <p class="small">
+      Built with Redpanda, Spark Structured Streaming, Apache Iceberg on MinIO
+      behind a Nessie REST catalog, dbt over Trino, Streamlit, OpenLineage to
+      Marquez, and the pipeline defined once for both Dagster and Airflow.
+    </p>
+    <p class="small">
+      Source data: MBTA GTFS-realtime and GTFS static feeds, used under the MBTA's
+      open data terms. This page is a project write-up and is not affiliated with
+      or endorsed by the MBTA; the line colours are used to identify routes.
+    </p>
+    <p class="links">
+      <a class="btn" href="REPO_URL">Read the source</a>
+      <a class="btn" href="https://www.mbta.com/developers/gtfs-realtime">MBTA developer feeds</a>
+    </p>
+  </div>
+</footer>
+</body>
+</html>

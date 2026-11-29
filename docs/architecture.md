@@ -1,62 +1,17 @@
 # Architecture
 
-```mermaid
-flowchart LR
-    subgraph src["MBTA (live)"]
-        VP["VehiclePositions.pb<br/>~790 vehicles / poll"]
-        TU["TripUpdates.pb<br/>~2.1k trips, ~36k STUs"]
-        ST["static GTFS zip<br/>1003 dated releases"]
-    end
+<!-- Generated from site/architecture.svg by scripts/sync_diagram.py.
+     Edit the SVG, then run `make diagram`. -->
+![transit-lakehouse architecture](architecture.svg)
 
-    subgraph ing["ingest"]
-        P["producer.py<br/>protobuf → JSON envelope<br/>+ raw bytes retained"]
-        L["static_gtfs_loader.py<br/>SCD2 upsert"]
-    end
+The SVG adapts to your GitHub theme; [`architecture.png`](architecture.png)
+is the same drawing for anywhere SVG is not rendered.
 
-    RP[("Redpanda<br/>6 partitions, keyed by vehicle")]
-
-    subgraph proc["Spark Structured Streaming"]
-        B["bronze_ingest<br/>append only"]
-        G{{"quality gate<br/>pass → promote<br/>fail → quarantine"}}
-        S["silver_dedup_join<br/>dedup · watermark · GPS flags<br/>as-of SCD2 join"]
-        TUS["silver_trip_updates<br/>explode + collapse"]
-    end
-
-    subgraph lake["Iceberg on MinIO (Nessie REST catalog)"]
-        BR[("bronze<br/>hours(ingest_ts)")]
-        SI[("silver<br/>days(event_timestamp)")]
-        DIM[("dim_routes / stops / trips<br/>valid_from · valid_to")]
-        QU[("quarantine")]
-        LE[("late_events")]
-        GO[("gold")]
-    end
-
-    DBT["dbt over Trino<br/>OTP · headway · dwell · bunching"]
-    DASH["Streamlit"]
-    MQ["Marquez<br/>OpenLineage"]
-
-    VP --> P
-    TU --> P
-    ST --> L
-    P --> RP --> B --> BR
-    BR --> G
-    G -- pass --> S
-    G -- pass --> TUS
-    G -- fail --> QU
-    L --> DIM
-    DIM -.->|as of service_date| S
-    S --> SI
-    S --> LE
-    TUS --> SI
-    SI --> DBT --> GO --> DASH
-    B -.-> MQ
-    S -.-> MQ
-
-    classDef store fill:#1f2937,stroke:#4b5563,color:#e5e7eb
-    classDef gate fill:#7c2d12,stroke:#ea580c,color:#fed7aa
-    class BR,SI,DIM,QU,LE,GO,RP store
-    class G gate
-```
+The two arrows worth following are the dashed one running backwards from
+the dimensions into `silver_dedup_join` — that is the as-of resolution,
+and it is why an event joins the schedule that was in force on its own
+service date — and the one from `bronze` into the quality gate, which
+decides whether a batch is promoted or quarantined whole.
 
 ## Why each piece
 

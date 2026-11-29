@@ -160,7 +160,7 @@ test-unit: ## pytest (decoder, SCD2, GPS rules, dedup)
 	$(SPARK_EXEC) python3 -m pytest /opt/app/tests -q
 lint: ## ruff (runs in a throwaway container; ruff is a dev-only dep)
 	docker run --rm -v "$$PWD":/w -w /w python:3.11-slim sh -c \
-	  "pip install -q ruff==0.14.4 && ruff check . --exclude dbt,.venv"
+	  "pip install -q ruff==0.14.4 && ruff check ." 
 
 # ── deployable dashboard ────────────────────────────────────────────────
 .PHONY: export-snapshot verify-snapshot dashboard-snapshot
@@ -175,6 +175,11 @@ dashboard-snapshot: ## serve the dashboard exactly as the hosted copy does (:850
 	$(COMPOSE) run --rm --service-ports -e DASHBOARD_BACKEND=snapshot dashboard \
 	  streamlit run streamlit_app.py --server.port=8501 \
 	  --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false
+
+# ── diagram ─────────────────────────────────────────────────────────────
+.PHONY: diagram
+diagram: ## regenerate docs/architecture.{svg,png} and the inlined copy in site/
+	python3 scripts/sync_diagram.py
 
 # ── sql shell ───────────────────────────────────────────────────────────
 .PHONY: sql

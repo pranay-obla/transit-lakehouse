@@ -134,7 +134,7 @@
   <!-- band 6: transform + serve -->
   <rect class="box" x="964" y="240" width="146" height="56" rx="6"/>
   <text class="t" x="976" y="262">dbt over Trino</text>
-  <text class="s" x="976" y="280">22 tests gate it</text>
+  <text class="s" x="976" y="280">23 tests gate it</text>
 
   <rect class="store" x="964" y="320" width="146" height="56" rx="6"/>
   <text class="m" x="976" y="342">gold</text>
@@ -144,7 +144,7 @@
   <text class="t" x="976" y="422">Streamlit</text>
   <text class="s" x="976" y="440">Trino or DuckDB</text>
 
-  <rect class="box" x="750" y="490" width="176" height="46" rx="6"
+  <rect class="box" x="750" y="490" width="152" height="46" rx="6"
         stroke-dasharray="5 4"/>
   <text class="t" x="762" y="512">Marquez</text>
   <text class="s" x="762" y="528">OpenLineage events</text>
@@ -152,13 +152,14 @@
   <!-- arrows -->
   <path class="a" d="M146,76  H202"/>
   <path class="a" d="M146,148 H202"/>
+  <path class="a" d="M146,404 H202"/>
   <path class="a" d="M344,112 H400"/>
   <path class="a" d="M478,76  H534"/>
   <path class="a" d="M688,76  H744"/>
 
   <!-- gate reads bronze, then promotes or quarantines -->
   <path class="a" d="M826,104 V132 H614 V154"/>
-  <text class="lab" x="700" y="126" text-anchor="middle">reads every batch</text>
+  <text class="lab" x="700" y="124" text-anchor="middle">reads every batch</text>
   <path class="a" d="M688,188 H744"/>
   <text class="lab lab-no" x="716" y="180" text-anchor="middle">fail</text>
   <path class="a" d="M614,216 V234"/>
@@ -176,6 +177,6 @@
   <path class="a" d="M1037,296 V314"/>
   <path class="a" d="M1037,376 V394"/>
 
-  <path class="ad" d="M614,368 V513 H744"/>
-  <text class="lab" x="624" y="486">every spark job</text>
+  <path class="ad" d="M664,368 V513 H744"/>
+  <text class="lab" x="674" y="486">every spark job</text>
 </svg>

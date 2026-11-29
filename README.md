@@ -13,6 +13,16 @@ and the pipeline defined once for both Dagster and Airflow.
 Every number in this README was produced by the code in this repo against
 the live feed. Nothing is illustrative.
 
+![architecture](docs/architecture.svg)
+
+There is also a **single-page write-up** of all of this in
+[`site/`](site/index.html) — the same claims with the proof output inline,
+and an on-time-performance chart of every route with 100+ observed
+arrivals. It is static HTML with no build step, and
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) publishes it
+to GitHub Pages on push. Two links in it are marked `REPO_URL` and need
+the repository's address once this is pushed.
+
 ---
 
 ## Run it

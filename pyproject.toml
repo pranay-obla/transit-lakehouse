@@ -1,0 +1,18 @@
+# Tooling configuration only. This project is run through the Makefile
+# and docker-compose, not installed as a package, so there is no
+# [project] table and nothing here builds a wheel.
+
+[tool.pytest.ini_options]
+# The containers set PYTHONPATH=/opt/app; a clean checkout does not, and
+# pytest only puts `tests/` on sys.path, not the repo root. Without this,
+# every test that imports `ingest`, `serving` or `orchestration` fails to
+# collect in CI while passing locally -- which is the worst way for a
+# test suite to be wrong.
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+# dbt models are Jinja-templated SQL in .sql files; the dirs below hold
+# generated or vendored state.
+exclude = ["dbt", ".venv", "venv", "serving/snapshot"]
