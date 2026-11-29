@@ -1,5 +1,5 @@
 {
-  "exported_at": "2026-11-26T03:57:18Z",
+  "exported_at": "2026-11-29T00:43:51Z",
   "source": "lakehouse (Iceberg on MinIO, Nessie REST catalog) via Trino",
   "agency": "MBTA",
   "service_dates": [
@@ -11,7 +11,7 @@
     "2026-08-10",
     "2026-08-12"
   ],
-  "total_kb": 616.2,
+  "total_kb": 616.0,
   "tables": [
     {
       "table": "gold.gold_on_time_performance",
@@ -53,11 +53,11 @@
         "stddev_headway_seconds",
         "headway_cv"
       ],
-      "kb": 161.6
+      "kb": 161.4
     },
     {
       "table": "gold.gold_bunching",
-      "rows": 9659,
+      "rows": 9666,
       "columns": [
         "route_id",
         "direction_id",

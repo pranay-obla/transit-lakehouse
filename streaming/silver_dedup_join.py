@@ -274,6 +274,19 @@ def split_late(df: DataFrame, watermark_minutes: int):
 
 
 def write_late(spark: SparkSession, late: DataFrame) -> int:
+    """Record late arrivals, keyed the same way silver is.
+
+    This was an `append()`, which made the side-output table the one
+    non-idempotent thing in the pipeline: replaying a bronze partition
+    re-appended every late row it contained. After a handful of replays
+    and proof runs the table held 480 rows for 70 distinct events, and
+    the headline "X% of events arrived beyond the watermark" was
+    counting the replays rather than the feed.
+
+    A side-output table is still a table. It gets the same MERGE on the
+    same natural key, so being late is recorded once however many times
+    the partition is reprocessed.
+    """
     n = late.count()
     if n == 0:
         return 0
@@ -286,7 +299,20 @@ def write_late(spark: SparkSession, late: DataFrame) -> int:
         "ingest_ts", "kafka_partition", "kafka_offset",
         F.current_timestamp().alias("captured_at"),
     )
-    align_to_table(spark, rows, LAKE.t_late).writeTo(LAKE.t_late).append()
+    staged = align_to_table(spark, rows, LAKE.t_late)
+    staged.createOrReplaceTempView("late_stage")
+    bounds = staged.select(
+        F.min("event_timestamp").alias("lo"), F.max("event_timestamp").alias("hi")
+    ).collect()[0]
+    spark.sql(f"""
+        MERGE INTO {LAKE.t_late} t
+        USING late_stage s
+           ON t.vehicle_id      = s.vehicle_id
+          AND t.event_timestamp = s.event_timestamp
+          AND t.event_timestamp BETWEEN TIMESTAMP '{bounds["lo"]}' AND TIMESTAMP '{bounds["hi"]}'
+        WHEN MATCHED THEN UPDATE SET *
+        WHEN NOT MATCHED THEN INSERT *
+    """)
     return n
 
 
