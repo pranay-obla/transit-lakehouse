@@ -15,7 +15,7 @@ run **the same module over the same SQL**.
 | data | whatever the pipeline has written | frozen Parquet, committed | the same Parquet, fetched |
 | needs | the container stack | four pip packages | a browser |
 | started by | `make up` | `streamlit run streamlit_app.py` | opening `site/dashboard.html` |
-| cost | ~7 GB of containers | 616 KB | 616 KB + ~40 MB runtime, cached after first load |
+| cost | ~7 GB of containers | 616 KB | 616 KB + ~38 MB runtime, cached after first load |
 
 ## Why there is more than one
 

@@ -10,16 +10,19 @@ a compaction benchmark with the numbers attached.
 REST catalog) → dbt over Trino → Streamlit**, with OpenLineage to Marquez
 and the pipeline defined once for both Dagster and Airflow.
 
+**Live:** [the write-up](https://transit-lakehouse.vercel.app/) · [the dashboard](https://transit-lakehouse.vercel.app/dashboard) (runs in your
+browser; the first visit takes a few seconds to start Python)
+
 Every number in this README was produced by the code in this repo against
 the live feed. Nothing is illustrative.
 
 ![architecture](docs/architecture.svg)
 
-There is also a **single-page write-up** of all of this in
-[`site/`](site/index.html) — the same claims with the proof output inline,
+There is also a **[single-page write-up](https://transit-lakehouse.vercel.app/)** of all of this
+(source in [`site/`](site/index.html)) — the same claims with the proof output inline,
 and an on-time-performance chart of every route with 100+ observed
-arrivals. Alongside it is the **dashboard itself, running in the browser** — no
-server, no containers. [stlite](https://github.com/whitphx/stlite)
+arrivals. Alongside it is the **[dashboard itself](https://transit-lakehouse.vercel.app/dashboard), running in the
+browser** — no server, no containers. [stlite](https://github.com/whitphx/stlite)
 compiles CPython to WebAssembly and runs `serving/dashboard.py`
 unmodified, with DuckDB reading the committed Parquet. Both pages deploy
 as static files:
@@ -458,7 +461,7 @@ So it has two interchangeable backends:
 | engine | Trino over Iceberg (MinIO + Nessie) | DuckDB, in process | DuckDB on Pyodide |
 | data | whatever the pipeline has written | frozen Parquet, committed to the repo | the same Parquet, fetched |
 | needs | the container stack | four pip packages | a browser |
-| size | — | **616 KB**, 11 tables | + ~40 MB runtime, cached |
+| size | — | **616 KB**, 11 tables | + ~38 MB runtime, cached |
 
 Full write-up in [`docs/serving.md`](docs/serving.md).
 

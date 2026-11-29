@@ -9,5 +9,4 @@
 # The containers do not use this file — see requirements/app.txt.
 streamlit==1.67.0
 pandas==2.3.3
-plotly==5.24.1
 duckdb==1.5.6

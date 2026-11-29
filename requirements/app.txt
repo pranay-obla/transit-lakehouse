@@ -1,6 +1,6 @@
 # Producer, static-GTFS loader, dashboard. Resolved and verified against
-# python:3.11-slim; upper bounds are deliberate (pandas 3.x / plotly 7.x
-# are new majors and not worth the churn here).
+# python:3.11-slim; upper bounds are deliberate (pandas 3.x is
+# a new major and not worth the churn here).
 gtfs-realtime-bindings==2.2.0
 protobuf==7.36.0
 requests==2.34.2
@@ -15,6 +15,5 @@ duckdb==1.5.6
 trino[sqlalchemy]==0.339.0
 openlineage-python==1.52.0
 streamlit==1.67.0
-plotly==5.24.1
 python-dotenv==1.2.3
 tenacity==9.1.4

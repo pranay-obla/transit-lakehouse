@@ -983,7 +983,7 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
           <tr><td>data</td><td>whatever the pipeline wrote</td><td>frozen Parquet, in the repo</td><td>the same Parquet, fetched</td></tr>
           <tr><td>needs</td><td>the container stack</td><td>four pip packages</td><td>a browser</td></tr>
           <tr><td>runs</td><td><code>make up</code></td><td><code>streamlit run</code></td><td><a href="./dashboard.html">this link</a></td></tr>
-          <tr><td>size</td><td>—</td><td class="n">616 KB, 11 tables</td><td class="n">+ ~40 MB runtime, once</td></tr>
+          <tr><td>size</td><td>—</td><td class="n">616 KB, 11 tables</td><td class="n">+ ~38 MB runtime, once</td></tr>
         </tbody>
       </table>
     </div>
@@ -1215,6 +1215,35 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
     </p>
   </div>
 </footer>
+<script>
+/* Intent prefetch. The dashboard runs Python in the browser and its first
+   load is dominated by stlite and the Pyodide runtime. The moment a reader
+   points at, focuses or presses a link to it, start those downloads into
+   the HTTP cache so the click lands on a warm one. Once per page, nothing
+   for readers who never reach for the link. DuckDB is left to the worker
+   (see dashboard.html for why). */
+(() => {
+  const S = "https://cdn.jsdelivr.net/npm/@stlite/browser@0.85.1/build/";
+  const P = "https://cdn.jsdelivr.net/pyodide/v0.27.6/full/";
+  const urls = [S + "stlite.js", S + "index-Bvr2cV99.js", S + "index-D7p45Q0i.js", S + "stlite.css",
+                P + "pyodide.asm.wasm", P + "python_stdlib.zip",
+                P + "pandas-2.2.3-cp312-cp312-pyodide_2024_0_wasm32.whl",
+                P + "numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl"];
+  let done = false;
+  const warm = () => {
+    if (done) return; done = true;
+    if (navigator.connection && navigator.connection.saveData) return;
+    for (const href of urls) {
+      const l = document.createElement("link");
+      l.rel = "prefetch"; l.crossOrigin = "anonymous"; l.href = href;
+      document.head.appendChild(l);
+    }
+  };
+  for (const a of document.querySelectorAll('a[href$="dashboard.html"]')) {
+    for (const ev of ["pointerenter", "focus", "touchstart"]) a.addEventListener(ev, warm, { once: true, passive: true });
+  }
+})();
+</script>
 <script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>

@@ -8,6 +8,17 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<!-- Warm the HTTP cache with the largest pieces the stlite worker will ask
+     for later, so they download alongside stlite's own JavaScript rather
+     than after it. URLs are pinned by @stlite/browser@0.85.1 (Pyodide
+     0.27.6); bump them together. DuckDB is left out on purpose: at 10.7 MB
+     the worker asks for it before a low-priority prefetch finishes, and it
+     downloads twice. -->
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="prefetch" crossorigin href="https://cdn.jsdelivr.net/pyodide/v0.27.6/full/pyodide.asm.wasm">
+<link rel="prefetch" crossorigin href="https://cdn.jsdelivr.net/pyodide/v0.27.6/full/python_stdlib.zip">
+<link rel="prefetch" crossorigin href="https://cdn.jsdelivr.net/pyodide/v0.27.6/full/pandas-2.2.3-cp312-cp312-pyodide_2024_0_wasm32.whl">
+<link rel="prefetch" crossorigin href="https://cdn.jsdelivr.net/pyodide/v0.27.6/full/numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.85.1/build/stlite.css">
 <style>
   :root {
@@ -113,14 +124,15 @@
   <h2><span class="spin"></span>Starting Python in your browser</h2>
   <p>
     There is no server behind this page. It is downloading a WebAssembly build of
-    CPython, then Streamlit, pandas, DuckDB and Plotly, and will then run
+    CPython, then Streamlit, pandas and DuckDB, and will then run
     <code>serving/dashboard.py</code> from the repository unmodified — the same
     module the local stack serves, against the same 616&nbsp;KB Parquet export.
   </p>
   <p>
-    The first load fetches roughly 40&nbsp;MB of runtime and takes a while on a cold
-    cache. Afterwards the browser caches it. If this notice is still here after a
-    minute or two, your browser may be blocking WebAssembly.
+    The first visit fetches about 38&nbsp;MB of runtime — under ten seconds on a
+    fast connection, longer on a slow one. After that the browser has it cached.
+    If this notice is still here after a minute, your browser may be blocking
+    WebAssembly.
   </p>
   <p>
     Numbers here are a frozen export, not a live feed. <code>make up</code> runs the
@@ -155,7 +167,7 @@
   mount(
     {
       entrypoint: "streamlit_app.py",
-      requirements: ["duckdb", "plotly==5.24.1"],
+      requirements: ["duckdb"],
       files: Object.fromEntries([
         py("streamlit_app.py"),
         py("serving/__init__.py"),

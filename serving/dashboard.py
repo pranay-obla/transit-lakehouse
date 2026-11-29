@@ -14,7 +14,7 @@ top says which one answered.
 from __future__ import annotations
 
 import pandas as pd
-import plotly.express as px
+import altair as alt
 import streamlit as st
 
 from serving import backends, queries
@@ -193,19 +193,32 @@ otp = safe("OTP_BY_ROUTE")
 if not otp.empty:
     left, right = st.columns([3, 2])
     with left:
-        fig = px.bar(
-            otp.sort_values("on_time_pct"), x="on_time_pct", y="route_id",
-            orientation="h", labels={"on_time_pct": "on time %", "route_id": ""},
-            height=620, color="on_time_pct", color_continuous_scale="RdYlGn",
-            range_color=(0, 100),
+        # Altair rather than Plotly: Streamlit already depends on it, and
+        # Plotly was an 18 MB wheel the in-browser build downloaded for
+        # this one chart — the largest single item in its cold load.
+        chart = (
+            alt.Chart(otp)
+            .mark_bar(cornerRadiusEnd=2)
+            .encode(
+                x=alt.X("on_time_pct:Q", title="on time %"),
+                # :N, not :Q. Most MBTA route_ids look like integers (66,
+                # 109, 15); a numeric axis stacks every bus at its numeric
+                # position and drops Blue, Red and the Green branches off
+                # the chart entirely.
+                y=alt.Y("route_id:N", title=None, sort="-x"),
+                color=alt.Color(
+                    "on_time_pct:Q", legend=None,
+                    scale=alt.Scale(scheme="redyellowgreen", domain=[0, 100]),
+                ),
+                tooltip=[
+                    alt.Tooltip("route_id:N", title="route"),
+                    alt.Tooltip("arrivals:Q"),
+                    alt.Tooltip("on_time_pct:Q", title="on time %", format=".1f"),
+                ],
+            )
+            .properties(height=620)
         )
-        # Most MBTA route_ids parse as integers (66, 109, 15), so Plotly
-        # infers a numeric axis, stacks every bus at its numeric position
-        # and drops Blue, Red and the Green branches off the chart
-        # entirely. The axis has to be told it is categorical.
-        fig.update_yaxes(type="category", categoryorder="trace")
-        fig.update_layout(coloraxis_showscale=False, margin=dict(l=0, r=0, t=10, b=0))
-        st.plotly_chart(fig, **STRETCH)
+        st.altair_chart(chart, **STRETCH)
     with right:
         st.dataframe(otp, **STRETCH, hide_index=True, height=620)
 
