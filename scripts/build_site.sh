@@ -31,6 +31,13 @@ cp serving/__init__.py serving/queries.py serving/backends.py serving/dashboard.
    "$OUT/app/serving/"
 cp -R serving/snapshot "$OUT/app/serving/snapshot"
 
+# Stamp the deploy into the dashboard's file URLs (see BUILD in
+# dashboard.html). Vercel provides the commit; locally, git; else a time.
+# Written portably: macOS and Linux disagree about sed -i.
+BUILD="${VERCEL_GIT_COMMIT_SHA:-$(git rev-parse HEAD 2>/dev/null || date +%s)}"
+BUILD="${BUILD:0:12}"
+sed "s/__BUILD__/$BUILD/" site/dashboard.html > "$OUT/dashboard.html"
+
 # export_snapshot.py is deliberately not copied: it talks to Trino and is
 # useless in a browser. Nothing the dashboard imports reaches for it.
 

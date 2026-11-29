@@ -148,7 +148,13 @@
   // deployment rather than inlined here, so what runs in the browser is
   // byte-for-byte the repository's own source. `scripts/build_site.sh`
   // copies them next to this page; it does not rewrite them.
-  const py = (p) => [p, { url: `./app/${p}` }];
+  // Versioned per deploy. scripts/build_site.sh stamps the commit into
+  // BUILD, so a page and the Python it runs always come from the same
+  // deploy. Unversioned, a browser holding last hour's dashboard.py ran it
+  // under this hour's requirements -- which is how removing Plotly broke
+  // the page for anyone who had visited recently.
+  const BUILD = "__BUILD__";
+  const py = (p) => [p, { url: `./app/${p}?v=${BUILD}` }];
   const snapshot = [
     "manifest.json",
     "gold/gold_bunching.parquet",

@@ -9,13 +9,19 @@
     {
       "source": "/app/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=3600, must-revalidate" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     },
     {
       "source": "/app/serving/snapshot/(.*).parquet",
       "headers": [
-        { "key": "Content-Type", "value": "application/vnd.apache.parquet" }
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.apache.parquet"
+        }
       ]
     }
   ]
