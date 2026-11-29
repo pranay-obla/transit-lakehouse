@@ -1,7 +1,7 @@
 """Assert the two dashboard backends answer identically.
 
-The deployed dashboard reads a frozen Parquet snapshot through DuckDB;
-the local one reads live Iceberg through Trino. Both run the same SQL
+One backend reads a frozen Parquet snapshot through DuckDB; the other
+reads live Iceberg through Trino. Both run the same SQL
 from ``serving/queries.py``, which is only worth anything if it really
 does produce the same numbers on both engines.
 
@@ -10,8 +10,8 @@ values in the same order — because the dashboard renders rows in the
 order they arrive. That strictness earned its keep immediately: it found
 that ``order by arrivals desc limit 25`` with no tiebreak let the two
 engines return a different top 25 among equal arrival counts, so the
-hosted dashboard would have shown a different leaderboard than the
-local one. Every LIMIT query now carries a deterministic tiebreak.
+snapshot dashboard would have shown a different leaderboard than the
+live one. Every LIMIT query now carries a deterministic tiebreak.
 
 Needs the stack up and a snapshot exported:
 
@@ -78,7 +78,7 @@ def main() -> int:
             log.info("         %s", p)
 
     if problems:
-        log.info("\n  %d difference(s) — the hosted dashboard would not match the local one",
+        log.info("\n  %d difference(s) — the snapshot dashboard would not match the live one",
                  len(problems))
         return 1
     log.info("\n  IDENTICAL — %d queries, both engines, same rows in the same order",

@@ -18,10 +18,9 @@ the live feed. Nothing is illustrative.
 There is also a **single-page write-up** of all of this in
 [`site/`](site/index.html) — the same claims with the proof output inline,
 and an on-time-performance chart of every route with 100+ observed
-arrivals. It is static HTML with no build step, and
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml) publishes it
-to GitHub Pages on push. Two links in it are marked `REPO_URL` and need
-the repository's address once this is pushed.
+arrivals. It is static HTML with no build step and no assets — open it with
+`open site/index.html`, or serve the folder with
+`python3 -m http.server -d site 8000`.
 
 ---
 
@@ -36,6 +35,15 @@ make stream      # producer + bronze + silver
 ```
 
 Then `make dbt` and open **http://localhost:8501**.
+
+If you only want to see the dashboard, skip all of that — it also runs
+on four pip packages and no Docker at all, reading the 616 KB Parquet
+snapshot committed to this repo:
+
+```bash
+pip install -r requirements.txt
+streamlit run streamlit_app.py
+```
 
 `make doctor` runs first and checks the things that actually bite:
 Docker's memory allocation, free disk, port conflicts, and whether the
@@ -419,13 +427,13 @@ So it has two interchangeable backends:
 |---|---|---|
 | engine | Trino over Iceberg (MinIO + Nessie) | DuckDB, in process |
 | data | whatever the pipeline has written | frozen Parquet, committed to the repo |
-| needs | the container stack | nothing |
+| needs | the container stack | four pip packages |
 | size | — | **616 KB**, 11 tables |
 
 `make up` gets the live one. `DASHBOARD_BACKEND` selects explicitly;
-`auto` probes Trino's port and falls back. The hosted copy runs
-`streamlit_app.py`, which pins the snapshot backend and then imports the
-same dashboard module — not a reimplementation of it.
+`auto` probes Trino's port and falls back. `streamlit_app.py` pins the
+snapshot backend and then imports the same dashboard module — not a
+reimplementation of it.
 
 **The SQL is written once**, in
 [`serving/queries.py`](serving/queries.py), in the subset both engines
@@ -441,8 +449,8 @@ query through both engines and compares positionally: same shape, same
 columns, same values in the same order. It earned its keep on the first
 run, catching that `order by arrivals desc limit 25` had no tiebreak, so
 the two engines returned a *different top 25* among equal arrival counts.
-The hosted dashboard would have shown a different leaderboard than the
-local one, and nothing else would have noticed. Every `LIMIT` query now
+The snapshot dashboard would have shown a different leaderboard than
+the live one, and nothing else would have noticed. Every `LIMIT` query now
 carries a deterministic tiebreak and a test asserts they keep one.
 
 ```
@@ -612,9 +620,9 @@ transit-lakehouse/
 │   ├── queries.py              every dashboard query, one portable dialect
 │   ├── backends.py             Trino (live) or DuckDB (snapshot)
 │   ├── export_snapshot.py      freeze gold → committed Parquet
-│   ├── snapshot/               616 KB of it, so the hosted copy needs no stack
+│   ├── snapshot/               616 KB of it, so the dashboard needs no stack
 │   └── dashboard.py            Streamlit over whichever backend answers
-├── streamlit_app.py            entry point for the hosted dashboard
+├── streamlit_app.py            run the dashboard with no stack behind it
 ├── site/                       the project page (architecture.svg lives here)
 ├── scripts/verify_snapshot.py  asserts both backends agree, row for row
 ├── tests/                      52 tests
@@ -637,9 +645,9 @@ make quality-drill     force a quarantine
 make dbt               build + test gold
 make benchmark         compaction before/after
 make compact           rewrite + expire
-make export-snapshot   freeze gold for the hosted dashboard
+make export-snapshot   freeze gold for the no-stack dashboard
 make verify-snapshot   assert both dashboard backends agree
-make dashboard-snapshot serve the dashboard as the hosted copy serves it
+make dashboard-snapshot serve the dashboard from the frozen snapshot
 make test              52 unit tests + 23 dbt tests
 make sql               interactive Trino shell
 ```

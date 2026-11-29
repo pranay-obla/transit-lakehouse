@@ -224,13 +224,10 @@ li strong{color:var(--fg)}
         Every figure on this page was produced by the code in the repository against
         the live feed. Nothing here is illustrative.
       </p>
-      <!-- TODO: replace REPO_URL with the repository's address once it is
-           pushed. It appears here and once more in the footer; both are
-           marked, and `grep REPO_URL site/index.html` finds them. -->
       <div class="links">
-        <a class="btn btn-primary" href="REPO_URL">Read the source</a>
+        <a class="btn btn-primary" href="#run">Run it on your laptop</a>
         <a class="btn" href="#parts">The seven hard parts</a>
-        <a class="btn" href="#run">Run it yourself</a>
+        <a class="btn" href="#serving">The dashboard, two ways</a>
       </div>
     </div>
 
@@ -249,20 +246,99 @@ li strong{color:var(--fg)}
 
 <section id="run">
   <div class="col shead">
-    <p class="eyebrow">How to check it</p>
-    <h2>Three commands, under five minutes</h2>
-  </div>
-  <div class="col stack g16">
-    <pre><span class="dim"># Docker Desktop, ~7 GB. Nothing else to install.</span>
-make up      <span class="dim"># core stack + Iceberg tables</span>
-make seed    <span class="dim"># 3 real static GTFS releases, as SCD2 dimensions</span>
-make stream  <span class="dim"># producer + bronze + silver</span></pre>
-    <p class="small">
-      <code>make doctor</code> runs first and checks the things that actually bite:
-      Docker's memory allocation, free disk, port conflicts, and whether the repo is
-      sitting in an iCloud or Dropbox folder where sync churn will eat your Spark
-      checkpoints. Then <code>make dbt</code> and open the dashboard on&nbsp;:8501.
+    <p class="eyebrow">Running it</p>
+    <h2>All of this runs on a laptop</h2>
+    <p class="lede">
+      There is nothing deployed and nothing to sign up for. One dependency —
+      Docker Desktop, with about 7&nbsp;GB allocated — and the MBTA feeds are
+      open, which is half the reason they were chosen over LA Metro.
     </p>
+  </div>
+
+  <div class="col stack g24">
+
+    <div class="stack g8">
+      <h3>1 &middot; Start it</h3>
+      <pre>cp .env.example .env   <span class="dim"># every tunable; no secrets in it</span>
+make up                <span class="dim"># core stack + the 13 Iceberg tables</span>
+make seed              <span class="dim"># 3 real static GTFS releases as SCD2 dimensions</span>
+make stream            <span class="dim"># producer + bronze + silver</span>
+make dbt               <span class="dim"># build and test the gold marts</span></pre>
+      <p class="small">
+        <code>make up</code> runs <code>make doctor</code> first, which checks the
+        four things that actually bite: Docker's memory allocation, free disk,
+        host port conflicts, and whether the repo is sitting in an iCloud or
+        Dropbox folder — sync churn there will eat your Spark checkpoints
+        mid-run and the failure looks like a Spark bug.
+      </p>
+    </div>
+
+    <div class="stack g8">
+      <h3>2 &middot; Look at it</h3>
+      <div class="tw">
+        <table>
+          <thead><tr><th>service</th><th>address</th><th>notes</th></tr></thead>
+          <tbody>
+            <tr><td>Dashboard</td><td><code>localhost:8501</code></td><td>start here</td></tr>
+            <tr><td>Trino</td><td><code>localhost:8080</code></td><td><code>make sql</code> for a shell</td></tr>
+            <tr><td>MinIO console</td><td><code>localhost:9001</code></td><td>the Parquet and Iceberg metadata, <code>admin</code>&nbsp;/&nbsp;<code>password</code></td></tr>
+            <tr><td>Nessie</td><td><code>localhost:19120</code></td><td>the REST catalog Spark and Trino share</td></tr>
+            <tr><td>Redpanda console</td><td><code>localhost:8090</code></td><td><code>make up-ui</code></td></tr>
+            <tr><td>Marquez</td><td><code>localhost:3000</code></td><td><code>make up-lineage</code></td></tr>
+            <tr><td>Dagster</td><td><code>localhost:3070</code></td><td><code>make up-orchestration</code></td></tr>
+            <tr><td>Airflow</td><td><code>localhost:8081</code></td><td><code>make up-airflow</code>, <code>admin</code>&nbsp;/&nbsp;<code>admin</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small">
+        The default profile is budgeted to <strong>6.8&nbsp;GiB</strong> so it fits
+        Docker Desktop's default allocation. The optional profiles do not all fit
+        alongside it on 7.7&nbsp;GiB — bring them up one at a time, or raise the
+        allocation in Docker's settings.
+      </p>
+    </div>
+
+    <div class="stack g8">
+      <h3>3 &middot; Check the claims rather than taking them</h3>
+      <p class="small">
+        Each of these prints the output quoted further down this page, computed
+        fresh against whatever your run has collected.
+      </p>
+      <pre>make prove-idempotent  <span class="dim"># replays a day and diffs silver   → hard part 1</span>
+make prove-scd2        <span class="dim"># one route, two schedule versions → hard part 3</span>
+make evolve            <span class="dim"># add a field, read old partitions → hard part 4</span>
+make quality-drill     <span class="dim"># force a real quarantine          → hard part 6</span>
+make benchmark         <span class="dim"># compaction, before and after     → hard part 7</span>
+make verify-snapshot   <span class="dim"># both dashboard backends agree</span>
+make test              <span class="dim"># 52 unit tests + 23 dbt tests</span></pre>
+    </div>
+
+    <div class="stack g8">
+      <h3>4 &middot; Or just the dashboard, with no Docker at all</h3>
+      <p class="small">
+        The gold tables are committed as 616&nbsp;KB of Parquet, so the dashboard
+        runs against them through DuckDB with four Python packages and no stack
+        behind it. Useful on a machine that cannot spare 7&nbsp;GB, and it is the
+        same dashboard module — not a cut-down copy.
+      </p>
+      <pre>pip install -r requirements.txt
+streamlit run streamlit_app.py</pre>
+      <p class="small">
+        With the stack up, <code>make dashboard-snapshot</code> serves that same
+        frozen view so you can compare it against the live one.
+      </p>
+    </div>
+
+    <div class="stack g8">
+      <h3>If something goes wrong</h3>
+      <ul>
+        <li><strong>Containers sit in "Created" with no logs.</strong> A host port is taken — on macOS, AirPlay Receiver owns 5000, which is why Marquez is remapped. <code>make doctor</code> names the port.</li>
+        <li><strong>Spark jobs fail oddly after a while.</strong> Check free disk. Iceberg writes a new snapshot per commit and a streaming trigger commits constantly; <code>make compact</code> reclaims, <code>make clean</code> drops the volumes entirely.</li>
+        <li><strong>Everything is slow.</strong> Trino is capped at 1.5&nbsp;GB and dbt runs with <code>threads: 2</code> for that reason. Four concurrent CTAS queries starve each other until the coordinator abandons them — which presents as a hang, not an error.</li>
+        <li><strong>The dashboard is empty.</strong> Run <code>make dbt</code>; the gold tables do not exist until it has. Panels show an empty state rather than a traceback, deliberately.</li>
+      </ul>
+    </div>
+
   </div>
 </section>
 
@@ -830,12 +906,13 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
 <section id="serving">
   <div class="col shead">
     <p class="eyebrow">Serving</p>
-    <h2>Running the dashboard without the stack</h2>
+    <h2>The same dashboard, two ways</h2>
     <p class="lede">
-      The dashboard is the only part of this project that can be shown rather than
-      described, and it needed Trino, Nessie, MinIO and Spark behind it. Nothing
-      free hosts seven gigabytes of containers, and a portfolio link that only works
-      on the author's laptop is not a link.
+      The dashboard originally needed Trino, Nessie, MinIO and Spark behind it —
+      about 7&nbsp;GB of containers to look at a bar chart. It now has a second
+      backend that reads a committed Parquet export of the same gold tables
+      through DuckDB, so it runs on a machine that cannot spare that, and so the
+      frozen view can be held against the live one.
     </p>
   </div>
   <div class="col stack g16" style="max-width:none">
@@ -845,7 +922,7 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
         <tbody>
           <tr><td>engine</td><td>Trino over Iceberg</td><td>DuckDB, in process</td></tr>
           <tr><td>data</td><td>whatever the pipeline wrote</td><td>frozen Parquet, in the repo</td></tr>
-          <tr><td>needs</td><td>the container stack</td><td>nothing</td></tr>
+          <tr><td>needs</td><td>the container stack</td><td>four pip packages</td></tr>
           <tr><td>size</td><td>—</td><td class="n">616 KB, 11 tables</td></tr>
         </tbody>
       </table>
@@ -854,9 +931,9 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
       The SQL is written <strong>once</strong>, in the subset both engines accept:
       <code>count(*) filter (where …)</code> rather than Trino's
       <code>count_if</code>, no catalog prefix, explicit casts around every
-      division. The hosted copy imports the same dashboard module rather than
+      division. The snapshot path imports the same dashboard module rather than
       reimplementing it, and the page says on every load which backend answered and
-      when the snapshot was taken. A frozen number presented as a live one is the
+      when the export was taken. A frozen number presented as a live one is the
       exact dishonesty the rest of this project is built to avoid.
     </p>
     <p class="col" style="color:var(--mut)">
@@ -873,7 +950,8 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
 
   <span class="ok">IDENTICAL</span> — 12 queries, both engines, same rows in the same order</pre>
     <p class="cap col">
-      It earned its keep on the first run. See bug four.
+      It earned its keep on the first run — see bug four — and
+      <code>make verify-snapshot</code> re-runs it at any time.
     </p>
   </div>
 </section>
@@ -933,8 +1011,8 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
       <h3>The two dashboard backends disagreed about the top 25 routes</h3>
       <p>
         <code>order by arrivals desc limit 25</code> has no tiebreak, so Trino and
-        DuckDB picked a different 25 among equal arrival counts. The hosted
-        dashboard would have shown a different leaderboard than the local one and
+        DuckDB picked a different 25 among equal arrival counts. The snapshot
+        dashboard would have shown a different leaderboard than the live one and
         nothing else would have noticed. Every <code>LIMIT</code> query now carries
         a deterministic tiebreak, and a test asserts they keep one.
       </p>
@@ -1071,7 +1149,6 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
       or endorsed by the MBTA; the line colours are used to identify routes.
     </p>
     <p class="links">
-      <a class="btn" href="REPO_URL">Read the source</a>
       <a class="btn" href="https://www.mbta.com/developers/gtfs-realtime">MBTA developer feeds</a>
     </p>
   </div>

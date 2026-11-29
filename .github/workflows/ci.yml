@@ -11,7 +11,7 @@
 #     generated from one step definition and that every flag a step
 #     passes exists in the module it calls
 #   * the dashboard query tests -- DuckDB over the committed Parquet
-#     snapshot, which is exactly how the hosted dashboard serves it
+#     snapshot, which is exactly how streamlit_app.py serves it
 #
 # The Spark-dependent tests skip themselves via importorskip, and the
 # last step asserts that the skipping did not quietly swallow everything.

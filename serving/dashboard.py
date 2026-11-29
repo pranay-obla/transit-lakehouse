@@ -100,7 +100,7 @@ if be.kind == "snapshot":
     st.info(
         "**This is a frozen export, not a live feed.** The full pipeline needs "
         "Redpanda, Spark, MinIO, Nessie and Trino — about 7 GB of containers — so "
-        "the deployed copy serves a committed Parquet snapshot of the same gold "
+        "this backend serves a committed Parquet snapshot of the same gold "
         "tables through DuckDB. The SQL is identical; only the engine underneath "
         "it changed. `make up` runs the real thing.",
         icon="❄️",

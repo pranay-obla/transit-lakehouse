@@ -12,9 +12,8 @@ the SQL here is written in the subset both engines accept:
     gold tables carry ``decimal(38,16)`` percentages and the two engines
     disagree about what a decimal divided by a bigint is
 
-Writing it twice would guarantee the deployed dashboard and the local one
-eventually disagree about a number, which is the failure this whole repo
-is built to avoid.
+Writing it twice would guarantee the two backends eventually disagree
+about a number, which is the failure this whole repo is built to avoid.
 
 Two panels cannot be portable, because the snapshot deliberately does not
 ship the base tables: counting bronze rows needs bronze, and counting
@@ -114,8 +113,8 @@ OTP_BY_ROUTE = Query("""
     group by route_id
     having sum(observed_arrivals) >= 10
     -- route_id breaks ties: without it the two engines pick a different
-    -- top 25 among equal arrival counts, so the hosted dashboard and the
-    -- local one disagree. Found by scripts/verify_snapshot.py.
+    -- top 25 among equal arrival counts, so the snapshot dashboard and the
+    -- live one disagree. Found by scripts/verify_snapshot.py.
     order by arrivals desc, route_id
     limit 25
 """)

@@ -11,7 +11,7 @@ built, through Trino, with no transformation beyond the two aggregates
 the snapshot cannot recompute (bronze row counts and dimension version
 counts, which would need the base tables it deliberately omits). Those
 two are defined once in ``serving/queries.py`` and run here, so the
-deployed dashboard and the local one cannot disagree.
+snapshot dashboard and the live one cannot disagree.
 
 The manifest records when, from where, and how many rows, and the
 dashboard shows it. A frozen number presented as a live one is the exact
