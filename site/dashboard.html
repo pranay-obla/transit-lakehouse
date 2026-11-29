@@ -182,9 +182,12 @@
         py("serving/dashboard.py"),
         ...snapshot,
       ]),
+      // No "theme.base": left unset, Streamlit follows the system theme
+      // and keeps following it while the page is open. Pinning it here
+      // froze the app's colours at load, so switching the OS to dark left
+      // dark text on this page's dark background.
       streamlitConfig: {
         "client.toolbarMode": "viewer",
-        "theme.base": matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
       },
     },
     document.getElementById("root"),
