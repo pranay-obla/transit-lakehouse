@@ -20,6 +20,8 @@ mkdir -p "$OUT/app/serving"
 
 # the two pages and the standalone copy of the diagram
 cp site/index.html site/dashboard.html site/architecture.svg "$OUT/"
+# screenshots the hero shows; site/img is a symlink to this for local viewing
+cp -R docs/img "$OUT/img"
 
 # the Python the browser will execute, at the paths it expects:
 # backends.py resolves SNAPSHOT_DIR relative to its own __file__, so the

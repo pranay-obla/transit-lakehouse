@@ -24,6 +24,8 @@
   --body:"Inter",ui-sans-serif,system-ui,-apple-system,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   --measure:46rem; --wide:72rem;
+  --ease-out:cubic-bezier(0.23,1,0.32,1);
+  --shadow:0 1px 2px rgb(16 21 31 / .06), 0 12px 32px -12px rgb(16 21 31 / .18);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -55,7 +57,7 @@ body{
 }
 .col{max-width:var(--measure)}
 h1,h2,h3,h4{font-family:var(--display); text-wrap:balance; margin:0; line-height:1.18}
-h1{font-size:clamp(2.1rem,6vw,3.3rem); font-weight:700; letter-spacing:-.022em}
+h1{font-size:clamp(2.6rem,7.2vw,4.6rem); font-weight:700; letter-spacing:-.035em; line-height:1.02}
 h2{font-size:clamp(1.4rem,3.4vw,1.85rem); font-weight:650; letter-spacing:-.015em}
 h3{font-size:1.07rem; font-weight:650; letter-spacing:-.005em}
 p{margin:0}
@@ -77,20 +79,64 @@ code,kbd{font-family:var(--mono); font-size:.86em}
   background:var(--surface); border-bottom:1px solid var(--line);
   margin-top:calc(-1 * env(safe-area-inset-top, 0px));
 }
-.hero .wrap{padding-top:calc(env(safe-area-inset-top, 0px) + 3.4rem); padding-bottom:2.6rem}
+.hero .wrap{padding-top:calc(env(safe-area-inset-top, 0px) + 4rem); padding-bottom:3rem}
+.hero-grid{display:grid; gap:2.5rem; align-items:center}
+@media (min-width:64rem){
+  .hero-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.12fr); gap:3.5rem}
+}
+.hero .lede{font-size:clamp(1.1rem,1.6vw,1.25rem); max-width:34rem}
+/* the real dashboard, in a browser frame, linking to itself */
+.shot{
+  display:block; border:1px solid var(--line); border-radius:12px; overflow:hidden;
+  background:var(--card); box-shadow:var(--shadow); text-decoration:none;
+  transition:transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out);
+}
+.shot-bar{
+  display:flex; align-items:center; gap:.4rem; padding:.55rem .8rem;
+  border-bottom:1px solid var(--line); background:var(--surface);
+}
+.shot-bar i{width:9px; height:9px; border-radius:50%; background:var(--line); flex:none}
+.shot-bar span{
+  margin-left:.5rem; font-family:var(--mono); font-size:.7rem; color:var(--faint);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.shot-img{overflow:hidden}
+.shot img{display:block; width:100%; height:auto; transition:transform 300ms var(--ease-out)}
 .rule{
   width:3.2rem; height:3px; background:var(--accent); border-radius:2px;
 }
 .links{display:flex; flex-wrap:wrap; gap:.6rem; margin-top:.4rem}
 .btn{
-  display:inline-flex; align-items:center; gap:.45rem;
-  padding:.5rem .9rem; border-radius:7px; border:1px solid var(--line);
+  display:inline-flex; align-items:center; gap:.45rem; min-height:44px;
+  padding:.55rem 1rem; border-radius:8px; border:1px solid var(--line);
   background:var(--card); color:var(--fg); text-decoration:none;
-  font-size:.88rem; font-weight:550;
+  font-size:.9rem; font-weight:550;
+  transition:transform 160ms var(--ease-out), border-color 160ms ease,
+             color 160ms ease, background-color 160ms ease;
 }
-.btn:hover{border-color:var(--accent); color:var(--accent)}
 .btn-primary{background:var(--accent); border-color:var(--accent); color:#fff}
-.btn-primary:hover{color:#fff; filter:brightness(1.1)}
+.btn-primary .arr{transition:transform 200ms var(--ease-out)}
+.btn:active,.shot:active{transform:scale(.97)}
+@media (hover:hover) and (pointer:fine){
+  .btn:hover{border-color:var(--accent); color:var(--accent); transform:translateY(-1px)}
+  .btn-primary:hover{color:#fff; background:color-mix(in srgb, var(--accent) 88%, #fff)}
+  .btn-primary:hover .arr{transform:translateX(3px)}
+  .shot:hover{transform:translateY(-2px); box-shadow:0 1px 2px rgb(16 21 31 / .06), 0 22px 44px -16px rgb(16 21 31 / .28)}
+  .shot:hover img{transform:scale(1.02)}
+}
+/* the hero enters once, on load */
+@keyframes rise{from{opacity:0; transform:translateY(10px)}}
+.enter > *{animation:rise 520ms var(--ease-out) both}
+.enter > :nth-child(2){animation-delay:40ms}
+.enter > :nth-child(3){animation-delay:90ms}
+.enter > :nth-child(4){animation-delay:130ms}
+.enter > :nth-child(5){animation-delay:160ms}
+.enter > :nth-child(6){animation-delay:190ms}
+.hero .shot{animation:rise 640ms var(--ease-out) 140ms both}
+@media (prefers-reduced-motion:reduce){
+  .enter > *, .hero .shot{animation:none}
+  .btn,.shot,.shot img{transition:none}
+}
 
 /* ── figure strip ───────────────────────────────────────────── */
 .figs{
@@ -209,27 +255,34 @@ li strong{color:var(--fg)}
 
 <header class="hero">
   <div class="wrap">
-    <div class="col stack g16">
-      <div class="rule"></div>
+    <div class="hero-grid">
+    <div class="stack g16 enter">
       <p class="eyebrow">MBTA GTFS-realtime · Redpanda · Spark · Iceberg · Trino</p>
-      <h1>Transit&nbsp;Lakehouse</h1>
+      <h1>Transit Lakehouse</h1>
       <p class="lede">
-        A streaming lakehouse over live Boston transit data, built so that every
+        A streaming lakehouse over live Boston transit data, built so every
         correctness claim it makes can be <em>checked</em> instead of asserted.
-        Idempotent backfill, late arrivals captured rather than dropped, Type&nbsp;2
-        schedule history, in-place schema evolution, a quality gate that quarantines
-        instead of crashing, and a compaction benchmark with the numbers attached.
       </p>
       <p class="small">
-        Every figure on this page was produced by the code in the repository against
+        Every figure on this page came from the code in the repository, run against
         the live feed. Nothing here is illustrative.
       </p>
       <div class="links">
-        <a class="btn btn-primary" href="./dashboard.html">Open the live dashboard</a>
-        <a class="btn" href="#parts">The seven hard parts</a>
-        <a class="btn" href="#run">Run it on your laptop</a>
-        <a class="btn" href="https://github.com/pranay-obla/transit-lakehouse">Source</a>
+        <a class="btn btn-primary" href="./dashboard.html">Open the dashboard <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn" href="https://github.com/pranay-obla/transit-lakehouse">Read the source</a>
       </div>
+    </div>
+
+    <a class="shot" href="./dashboard.html" aria-label="Open the dashboard">
+      <div class="shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>transit-lakehouse.vercel.app/dashboard</span></div>
+      <div class="shot-img">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="./img/dashboard-otp-dark.png">
+          <img src="./img/dashboard-otp-light.png" width="1440" height="1000"
+               alt="The dashboard's on-time performance panel: 15,574 observed arrivals, 51.8% on time, ranked by route">
+        </picture>
+      </div>
+    </a>
     </div>
 
     <div class="figs">
@@ -1162,5 +1215,6 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
     </p>
   </div>
 </footer>
+<script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>
