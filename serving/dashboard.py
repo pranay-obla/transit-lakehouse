@@ -126,7 +126,13 @@ st.caption(
 
 dq = safe("DATA_QUALITY_DAILY")
 if not dq.empty:
-    latest = dq.iloc[0]
+    # The *fullest* service date, not the most recent one. The window
+    # ends mid-evening local, so the newest date is a sliver -- 1,062
+    # events against 57,801 -- and putting its 99% off-schedule share up
+    # as the headline says nothing true about the feed. Every date is in
+    # the history table below, sliver included.
+    latest = dq.loc[dq["total_events"].idxmax()]
+    partials = len(dq) - 1
     c = st.columns(6)
     c[0].metric("events", f"{int(latest['total_events']):,}")
     c[1].metric("GPS outliers", f"{float(latest['gps_outlier_pct']):.3f}%")
@@ -134,7 +140,10 @@ if not dq.empty:
     c[3].metric("off-schedule trips", f"{float(latest['off_schedule_pct']):.2f}%")
     c[4].metric("late arrivals", f"{int(latest['late_events']):,}")
     c[5].metric("p95 arrival lag", f"{float(latest['p95_arrival_lag_seconds']):.0f}s")
-    st.caption(f"service date {latest['service_date']}")
+    note = f"service date {latest['service_date']} — the fullest in this window"
+    if partials:
+        note += f"; {partials} other date(s) in the history below, including partial ones"
+    st.caption(note)
     with st.expander("daily quality history"):
         st.dataframe(dq, width="stretch", hide_index=True)
 
@@ -151,10 +160,13 @@ if not tot.empty and tot.iloc[0]["arrivals"]:
     t = tot.iloc[0]
     c = st.columns(4)
     c[0].metric("observed arrivals", f"{int(t['arrivals']):,}")
-    c[1].metric("on time", f"{float(t['on_time_pct']):.1f}%",
-                delta=f"{int(t['on_time']):,} arrivals", delta_color="off")
+    c[1].metric("on time", f"{float(t['on_time_pct']):.1f}%")
     c[2].metric("early", f"{int(t['early']):,}")
     c[3].metric("late", f"{int(t['late']):,}")
+    st.caption(
+        f"{int(t['on_time']):,} on time · {int(t['early']):,} early · "
+        f"{int(t['late']):,} late"
+    )
 
 otp = safe("OTP_BY_ROUTE")
 if not otp.empty:
@@ -166,6 +178,11 @@ if not otp.empty:
             height=620, color="on_time_pct", color_continuous_scale="RdYlGn",
             range_color=(0, 100),
         )
+        # Most MBTA route_ids parse as integers (66, 109, 15), so Plotly
+        # infers a numeric axis, stacks every bus at its numeric position
+        # and drops Blue, Red and the Green branches off the chart
+        # entirely. The axis has to be told it is categorical.
+        fig.update_yaxes(type="category", categoryorder="trace")
         fig.update_layout(coloraxis_showscale=False, margin=dict(l=0, r=0, t=10, b=0))
         st.plotly_chart(fig, width="stretch")
     with right:
