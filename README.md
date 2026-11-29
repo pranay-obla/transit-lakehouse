@@ -76,10 +76,10 @@ Measured from live polls, not assumed:
 |---|---|
 | VehiclePositions | ~790 vehicles/poll, 87 KB, **~3.4M events/day** at a 20s poll |
 | TripUpdates | ~2,100 trips carrying **~36,000** stop_time_updates per poll, 1.0 MB |
-| Duplicate rate | **11.3–12.3%** of bronze rows repeat a `(vehicle_id, event_timestamp)` already seen |
-| Vehicle report staleness | p50 9s, **p95 64s, max 1,321s** (22 minutes stale when published) |
-| Trips absent from the static schedule | **5.62%** — shuttles and `ADDED` trips |
-| Stop predictions with neither arrival nor departure | 5.2% (`SKIPPED` stops) |
+| Duplicate rate | **13.71%** of bronze rows repeat a `(vehicle_id, event_timestamp)` already seen (68,215 rows, 58,863 distinct) |
+| Vehicle report staleness | p50 7s, p95 54s, **max 12,641s** — one vehicle published 3.5 hours stale |
+| Trips absent from the static schedule | **6.7%** on the full service day — shuttles and `ADDED` trips |
+| Stop predictions with neither arrival nor departure | **4.16%** — 2,467 of 59,251 (`SKIPPED` stops) |
 
 That last one is the point of using a real feed: none of this dirt had to
 be invented.
@@ -96,10 +96,10 @@ through silver twice and diffs the result. The claim is stronger than
 
 ```
 idempotent backfill proof — lakehouse.silver.vehicle_positions for 2026-08-27
-  pass 1  rows=   25656  vehicles=  820  checksum=54694822034027   (9.8s)
-          snapshot 5343800397744311055  added_records=0  deleted_records=0
-  pass 2  rows=   25656  vehicles=  820  checksum=54694822034027   (3.6s)
-          snapshot 3535374508416242899  added_records=0  deleted_records=0
+  pass 1  rows=   25656  vehicles=  820  checksum=54694822034027   (9.9s)
+          snapshot 4106688565951746207  added_records=0  deleted_records=0
+  pass 2  rows=   25656  vehicles=  820  checksum=54694822034027   (4.4s)
+          snapshot 8887439076671196506  added_records=0  deleted_records=0
   checks
     [PASS] row count unchanged                    25656 -> 25656
     [PASS] content checksum unchanged             54694822034027 -> 54694822034027
@@ -121,13 +121,28 @@ calls. The moment those two paths diverge is the moment a reprocessed day
 stops matching a streamed day, and nobody notices until a number is wrong
 in a meeting.
 
+**One honest qualification.** The transform is idempotent but not
+stateless: detecting a GPS teleport needs the previous position per
+vehicle, which usually lives in an earlier batch, so silver reads its own
+last known position back before computing `lag()`. Replaying a partition
+twice in a row is therefore a no-op — that is what the proof shows — but
+replaying it *after a later partition has landed* legitimately refines a
+few rows, because vehicles at the boundary now have a predecessor they
+did not have before. Promoting the 2026-08-28 partition and re-running
+this proof rewrote 100 of 26,143 rows (0.4%) on the first pass and zero
+on the second. Converging, not drifting; the alternative is a first ping
+per batch that always looks like a teleport.
+
 ### 2. Late and out-of-order events
 
 Late events go to `silver.late_events` with their lateness, and are still
 merged. Nothing is silently dropped.
 
-Observed on a full bronze partition: **0.08% of events arrive beyond the
-10-minute watermark** (21 of 25,656), with p95 arrival lag of 47s.
+Observed across both partitions: **0.119% of events arrive beyond the
+10-minute watermark** — 70 of 58,863, with p95 arrival lag of 49.5s and a
+worst case of 12,642s. The split is itself informative: 21 on the full
+service day (0.036%) against 49 in the single post-midnight hour (4.6%),
+where the feed is thin and the agency's own publishing slows down.
 
 Lateness is **arrival lag** (`ingest_ts − event_timestamp`), not distance
 from the batch maximum. That distinction was a real bug: the
@@ -135,6 +150,18 @@ batch-relative definition marked **16,608 of 20,730 rows (80%)** as late
 when replaying two hours at once, purely because the batch outspanned the
 watermark. It said nothing about the data. Arrival lag means the same
 thing in a 30-second micro-batch and in a full-day backfill.
+
+The *table* had the opposite problem for longer than it should have.
+`late_events` was written with `append()`, which made it the only
+non-idempotent thing in the pipeline: replaying a partition re-recorded
+every late row in it, and after a few replays and proof runs the table
+held **480 rows for 70 distinct events**. The headline number was
+measuring how many times the data had been reprocessed. A side-output
+table is still a table, so it now takes the same `MERGE` on the same
+natural key as silver, and
+[`assert_late_events_no_duplicate_keys`](dbt/tests/assert_late_events_no_duplicate_keys.sql)
+is the test that would have caught it on day one — mirroring the silver
+one that had been there all along.
 
 ### 3. SCD Type 2 on the static schedule
 
@@ -151,16 +178,25 @@ drift:
 attributes purely as a function of the date asked about:
 
 ```
-route Shuttle-AirportHaymarket — 2 versions
+route Shuttle-AirportHaymarketExpress — 2 versions in the dimension
   valid_from   valid_to     is_current  route_sort_order  row_hash
-  2026-08-07   2026-08-09   false       62632             d1b1c00374e8
-  2026-08-10   NULL         true        62631             cbb847e3efb1
+  2026-08-07   2026-08-09   false       62621             24f6d6175a3a
+  2026-08-10   NULL         true        62620             3f9023c74441
 
 as-of resolution
-  probe_date   route_sort_order  resolved_hash
-  2026-08-07   62632             d1b1c00374e8
-  2026-08-10   62631             cbb847e3efb1
+  probe_date   route_sort_order  valid_from   valid_to     resolved_hash
+  2026-08-07   62621             2026-08-07   2026-08-09   24f6d6175a3a
+  2026-08-10   62620             2026-08-10   NULL         3f9023c74441
+
+every probe date resolves to exactly one version
+  probe_dates  resolving_to_exactly_one  ambiguous_or_unresolved
+  436          436                       0
 ```
+
+That last table is the one that matters. A dimension can look perfectly
+reasonable and still have a date that resolves to two rows or to none;
+**436 of 436** probe dates landing on exactly one version is the property
+the as-of join actually depends on.
 
 Invariants asserted in dbt on every run: **0** keys with two current rows,
 **0** overlapping validity windows, **0** inverted windows, and **0**
@@ -221,8 +257,8 @@ Other places it can still break:
   retry duplicates, but a producer crash between `produce()` and `flush()`
   loses whatever was buffered. That data is gone — the feed is a live
   window, which is why bronze keeps the original protobuf bytes.
-- **The feed itself.** The agency re-reports unchanged vehicles at an
-  11.3% rate. No delivery guarantee addresses that; only the dedup does.
+- **The feed itself.** The agency re-reports unchanged vehicles at a
+  13.71% rate. No delivery guarantee addresses that; only the dedup does.
 - **Silver's `MERGE`.** Atomic per commit, but a job killed mid-batch
   leaves the checkpoint behind and the batch re-runs. Idempotent, so
   correct — which is the entire reason to build it that way.
@@ -239,15 +275,21 @@ disable the check.
 `make quality-drill` forces a real quarantine:
 
 ```
-  batch  2026-08-27  (23,376 rows, run 2c51aaa8)
+  batch  2026-08-27  (29,824 rows, run 1ad5bc66)
   SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze is untouched)
-    [FAIL] null_trip_id_pct       observed    40.1908  <= 5.0
-    [PASS] stale_pct              observed     3.8202  <= 25.0
+    [FAIL] null_trip_id_pct       observed    40.1723  <= 5.0
+    [PASS] stale_pct              observed     3.9130  <= 25.0
     [PASS] null_position_pct      observed     0.0000  <= 5.0
     [PASS] null_vehicle_id_pct    observed     0.0000  <= 1.0
-    [PASS] min_row_count          observed 23376.0000  >= 1.0
+    [PASS] min_row_count          observed 29824.0000  >= 1.0
   QUARANTINED — 1 check(s) failed; batch withheld from silver, pipeline continues
 ```
+
+The same batch run undegraded records `null_trip_id_pct = 0.0` and
+promotes. Both runs are in `ops.quality_runs` with every check, passing
+ones included — a gate that logs only its failures cannot answer "was
+this check even running last Tuesday?", which is the question that gets
+asked after a bad number ships.
 
 The degradation is applied to an **in-memory copy** of a real batch —
 bronze is never modified — and the record is tagged `SIMULATED` so it can
@@ -263,11 +305,14 @@ evidence: [`quality/evidence/quarantine_event.md`](quality/evidence/quarantine_e
 
 | | data files | avg file size | total size | median query |
 |---|---:|---:|---:|---:|
-| before | 60 | 53.6 KB | 3.14 MB | **547.3 ms** |
-| after | 1 | 1,727.1 KB | 1.69 MB | **132.5 ms** |
+| before | 120 | 68.4 KB | 8.01 MB | **937.4 ms** |
+| after | 2 | 2,396.6 KB | 4.68 MB | **208.7 ms** |
 
-**75.8% lower median latency (4.1×)**, and total size fell 3.14 → 1.69 MB
-because larger row groups compress better.
+**77.7% lower median latency (4.5×)**, and total size fell 8.01 → 4.68 MB
+because larger row groups compress better. 60 commits produce 120 files
+rather than 60 because silver now spans two service-date partitions, and
+each commit writes into both — which is exactly how small-file counts
+multiply in a real table as partitions accumulate.
 
 The benchmark first *reproduces* the fragmentation a 30-second trigger
 produces, by writing real silver rows through the ordinary Iceberg writer
@@ -276,32 +321,35 @@ behaviour, compressed in wall-clock time. Each phase is timed 7 times
 with the cache cleared; medians are reported because a single cold/warm
 pair mostly measures the page cache.
 
-The cost is **per file**, not per row: at 20,730 rows the data is
-trivial and the 60 files are the entire cost.
+The cost is **per file**, not per row: at 58,863 rows the data is
+trivial and the 120 files are the entire cost.
 
 ---
 
 ## Gold marts
 
-Built by dbt over Trino in **2.7 seconds**; **22/22 dbt tests** and **30/30 unit tests** pass.
+Built by dbt over Trino in **6.2 seconds**; **23/23 dbt tests** and **52 unit tests** pass.
 
 - `gold_on_time_performance` — measured against the schedule release in
-  force on each trip's own service date. **49.6% on time** overall
-  (2,826 on-time / 1,077 early / 1,795 late); per route 23.6%–92.3%,
-  with the Blue Line best and the Green Line branches worst, which
-  matches how those lines actually behave.
+  force on each trip's own service date. **51.8% on time** overall
+  (15,574 arrivals: 8,065 on time / 3,092 early / 4,417 late). Among
+  routes with at least 100 observed arrivals it runs 35.4%–99.1%: the
+  Orange Line best, the Green Line's E branch and the 64 bus worst,
+  which matches how those lines actually behave.
 - `gold_headway_adherence` — headway distribution and coefficient of
   variation per stop/route/hour.
 - `gold_bunching` — headway against the *local* median, because a
   3-minute gap is bunching on a 20-minute route and normal on the Red
-  Line. **8.5%** of observed headways are bunched.
-- `gold_dwell_times` — from consecutive `STOPPED_AT` runs. Single-ping
-  visits are counted separately rather than averaged in as zero-second
-  dwells.
+  Line. **7.6%** of 9,666 observed headways are bunched.
+- `gold_dwell_times` — from consecutive `STOPPED_AT` runs. **5,116**
+  visits are measurable and **10,937** are single-ping, counted
+  separately rather than averaged in as zero-second dwells — two thirds
+  of all stop visits are below the poll's resolution, which is the kind
+  of thing a mean would have hidden.
 - `gold_data_quality_daily` — the scorecard that says whether to trust
   the rest.
 
-### Three bugs worth mentioning, because checking output caught them
+### Five bugs worth mentioning, because checking output caught them
 
 **OTP read 0% on every route** with a ~14,700-second mean delay. GTFS
 times are **local clock times** and were being treated as UTC — 14,700s is
@@ -317,6 +365,25 @@ at 20-second resolution and is maximal bunching, which `gold_bunching`
 correctly flags. The test now asserts only that headway is non-negative —
 a negative value would mean the ordering assumption broke.
 
+**`service_date` fell back to the UTC calendar date.** GTFS-RT usually
+supplies `trip.start_date`, which *is* the service day, and silver
+prefers it. When the feed omits it the fallback was
+`to_date(event_timestamp)` — the UTC date. Boston is UTC-4, so every
+event between 20:00 local and midnight was filed under the *next*
+service date and joined to the next release's route definitions. It hit
+**36 of 26,143 rows (0.14%)**, only the entities missing `start_date`,
+which is exactly how a timezone bug survives: never zero, too small to
+notice, wrong in the one direction nobody checks. The fallback now
+converts through `agency_timezone` from `agency.txt`, and the rows it
+affected turn out to be 99% absent from the static schedule anyway —
+the feed omits `start_date` for much the same entities it has no
+schedule for.
+
+**`late_events` was the one table that was not idempotent.** Covered
+under hard part 2: written with `append()`, so replays inflated it to
+480 rows for 70 real events, and the watermark headline was counting
+reprocessing. Now a `MERGE`, with a dbt test.
+
 **`assert_scd2_windows_not_inverted` caught 1,953 rows with `valid_to`
 before `valid_from`** — genuinely corrupt dimension history. Cause: a
 `--force` reload re-applied the oldest release onto dimensions that had
@@ -326,6 +393,55 @@ close-out now only closes rows whose `valid_from` predates the incoming
 release, which makes out-of-order replay safe rather than merely
 discouraged. This is the single best argument in the repo for asserting
 invariants rather than eyeballing a dimension that looks fine.
+
+---
+
+## Serving, and how it runs without the stack
+
+The dashboard is the only part of this project that can be *shown* rather
+than described, and it needed Trino, Nessie, MinIO and Spark behind it —
+about 7 GB of containers. Nothing free hosts that, and a portfolio link
+that only works on the author's laptop is not a link.
+
+So it has two interchangeable backends:
+
+| | live | snapshot |
+|---|---|---|
+| engine | Trino over Iceberg (MinIO + Nessie) | DuckDB, in process |
+| data | whatever the pipeline has written | frozen Parquet, committed to the repo |
+| needs | the container stack | nothing |
+| size | — | **616 KB**, 11 tables |
+
+`make up` gets the live one. `DASHBOARD_BACKEND` selects explicitly;
+`auto` probes Trino's port and falls back. The hosted copy runs
+`streamlit_app.py`, which pins the snapshot backend and then imports the
+same dashboard module — not a reimplementation of it.
+
+**The SQL is written once**, in
+[`serving/queries.py`](serving/queries.py), in the subset both engines
+accept: `count(*) filter (where ...)` rather than Trino's `count_if`, no
+catalog prefix, explicit casts around every division. Two panels can't be
+portable, because the snapshot deliberately omits the base tables —
+counting bronze rows needs bronze, counting dimension versions needs 94k
+rows of `dim_trips` — so the export precomputes those two from the same
+query text.
+
+**And something has to check that.** `make verify-snapshot` runs every
+query through both engines and compares positionally: same shape, same
+columns, same values in the same order. It earned its keep on the first
+run, catching that `order by arrivals desc limit 25` had no tiebreak, so
+the two engines returned a *different top 25* among equal arrival counts.
+The hosted dashboard would have shown a different leaderboard than the
+local one, and nothing else would have noticed. Every `LIMIT` query now
+carries a deterministic tiebreak and a test asserts they keep one.
+
+```
+  IDENTICAL — 12 queries, both engines, same rows in the same order
+```
+
+The snapshot is frozen and the page says so, with the export timestamp,
+on every load. A frozen number presented as a live one is the exact
+dishonesty the rest of this repo is built to avoid.
 
 ---
 
@@ -482,8 +598,16 @@ transit-lakehouse/
 ├── dbt/                        gold models + SCD2 invariant tests
 ├── orchestration/steps.py      one definition → Dagster + Airflow
 ├── benchmarks/                 compaction results, idempotency proof
-├── serving/dashboard.py        Streamlit over Trino
-├── tests/                      30 tests
+├── serving/
+│   ├── queries.py              every dashboard query, one portable dialect
+│   ├── backends.py             Trino (live) or DuckDB (snapshot)
+│   ├── export_snapshot.py      freeze gold → committed Parquet
+│   ├── snapshot/               616 KB of it, so the hosted copy needs no stack
+│   └── dashboard.py            Streamlit over whichever backend answers
+├── streamlit_app.py            entry point for the hosted dashboard
+├── site/                       the project page (architecture.svg lives here)
+├── scripts/verify_snapshot.py  asserts both backends agree, row for row
+├── tests/                      52 tests
 └── docs/                       architecture · lineage · schema evolution
 ```
 
@@ -503,7 +627,10 @@ make quality-drill     force a quarantine
 make dbt               build + test gold
 make benchmark         compaction before/after
 make compact           rewrite + expire
-make test              30 unit tests + dbt tests
+make export-snapshot   freeze gold for the hosted dashboard
+make verify-snapshot   assert both dashboard backends agree
+make dashboard-snapshot serve the dashboard as the hosted copy serves it
+make test              52 unit tests + 23 dbt tests
 make sql               interactive Trino shell
 ```
 
