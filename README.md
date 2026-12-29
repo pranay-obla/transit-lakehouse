@@ -1,5 +1,9 @@
 # transit-lakehouse
 
+[![CI](https://github.com/pranay-obla/transit-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/pranay-obla/transit-lakehouse/actions/workflows/ci.yml)
+[![Live demo](https://img.shields.io/badge/live%20demo-transit--lakehouse.vercel.app-003da5)](https://transit-lakehouse.vercel.app/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-00843d)](LICENSE)
+
 A streaming lakehouse over live MBTA GTFS-realtime data, built to make
 correctness claims that can be *checked* rather than asserted: idempotent
 backfill, late-arrival capture, Type 2 schedule dimensions, in-place
@@ -704,3 +708,8 @@ make sql               interactive Trino shell
   2.2M rows per release makes Type 2 disproportionate, and the release
   validity window already answers "which schedule was in force".
 - **Marquez runs under emulation** on Apple Silicon (amd64-only image).
+
+## License
+
+MIT — see [LICENSE](LICENSE). MBTA data is used under the
+[MBTA developer terms](https://www.mbta.com/developers).
