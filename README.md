@@ -10,9 +10,10 @@ backfill, late-arrival capture, Type 2 schedule dimensions, in-place
 schema evolution, quality gates that quarantine instead of crashing, and
 a compaction benchmark with the numbers attached.
 
-**Redpanda → Spark Structured Streaming → Apache Iceberg on MinIO (Nessie
-REST catalog) → dbt over Trino → Streamlit**, with OpenLineage to Marquez
-and the pipeline defined once for both Dagster and Airflow.
+**Go producer → Redpanda → Spark Structured Streaming → Apache Iceberg on
+MinIO (Nessie REST catalog) → dbt over Trino → Streamlit**, with
+OpenLineage to Marquez and the pipeline defined once for both Dagster and
+Airflow.
 
 **Live:** [the write-up](https://transit-lakehouse.vercel.app/) · [the dashboard](https://transit-lakehouse.vercel.app/dashboard) (runs in your
 browser; the first visit takes a few seconds to start Python)
@@ -39,12 +40,21 @@ python3 -m http.server -d build 8000     # then open localhost:8000
 `vercel.json` points Vercel at that same script, so the write-up and the
 dashboard ship as one deployment on one domain.
 
+## Contents
+
+- [Run it](#run-it) · [Stack and versions](#stack-and-versions) · [How a record moves through it](#how-a-record-moves-through-it) · [Tables](#tables)
+- [Why MBTA](#why-mbta-and-not-la-metro) · [What the data looks like](#what-the-data-actually-looks-like)
+- [The seven hard parts](#the-seven-hard-parts) · [Gold marts](#gold-marts) · [Bugs that checking caught](#five-bugs-worth-mentioning-because-checking-output-caught-them)
+- [Serving](#serving-and-how-it-runs-without-the-stack) · [The Go producer](#the-producer-rewritten-in-go) · [Orchestration](#orchestration) · [Lineage](#lineage)
+- [Tests and CI](#tests-and-ci) · [Deployment](#deployment) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting)
+- [Things I'd defend in an interview](#things-id-defend-in-an-interview) · [Layout](#layout) · [Make targets](#make-targets) · [Known limits](#known-limits)
+
 ---
 
 ## Run it
 
 ```bash
-git clone <this repo> && cd transit-lakehouse
+git clone https://github.com/pranay-obla/transit-lakehouse.git && cd transit-lakehouse
 cp .env.example .env
 make up          # core stack + Iceberg tables
 make seed        # 3 real static GTFS releases as SCD2 dimensions
@@ -88,6 +98,107 @@ your Spark checkpoints.
 to fit Docker Desktop's default allocation. The optional profiles do not
 all fit at once on a 7.7 GiB allocation — bring up one at a time, or
 raise Docker's memory in Settings → Resources.
+
+## Stack and versions
+
+Every version is pinned, in `.env.example` for the images and in
+`requirements/*.txt` and `producer/go.mod` for libraries.
+
+| layer | tool | version |
+|---|---|---|
+| ingest | Go producer ([franz-go](https://github.com/twmb/franz-go) 1.22.5, MobilityData GTFS-RT bindings 1.1.0) | Go 1.27.5 |
+| log | Redpanda (Kafka API), 6 partitions per topic, 24 h / 2 GiB retention | v25.3.17 |
+| processing | Spark Structured Streaming, `local[*]` | 3.5.9, Scala 2.12 |
+| table format | Apache Iceberg, format v2, merge-on-read for silver | 1.11.0 |
+| catalog | Nessie, through the Iceberg REST protocol | 0.104.3 |
+| object store | MinIO | RELEASE.2025-09-07T16-13-09Z |
+| query engine | Trino | 483 |
+| transform | dbt-core with dbt-trino | 1.12.3 / 1.10.3 |
+| quality | `quality/gate.py`, plus a declarative Soda Core suite | Soda 3.5.6 |
+| orchestration | Dagster and Airflow, generated from one step list | 1.9.9 / 2.10.4 |
+| lineage | OpenLineage on Spark, collected by Marquez | Marquez 0.51.1 |
+| serving | Streamlit over Trino, or DuckDB over a Parquet export | Streamlit 1.67.0, DuckDB 1.5.6 |
+| in-browser dashboard | stlite (Streamlit on Pyodide) | 0.85.1 (Pyodide 0.27.6) |
+| hosting | Vercel, static files only | |
+
+## How a record moves through it
+
+1. **Producer** (`producer/`, Go). Polls `VehiclePositions.pb` every 20 s
+   and `TripUpdates.pb` every 60 s with a conditional GET, decodes the
+   protobuf, and publishes one JSON envelope per entity to
+   `gtfsrt.vehicle_positions` or `gtfsrt.trip_updates`. The key is the
+   vehicle id (or trip id), so one vehicle's events stay ordered on one
+   partition. It does not deduplicate.
+2. **Bronze** (`streaming/bronze_ingest.py`). Appends every envelope
+   verbatim to `bronze.*_raw`, stamped with its Kafka partition and offset,
+   partitioned by `hours(ingest_ts)`.
+3. **Quality gate** (`quality/gate.py`). Scores each bronze batch and
+   either promotes it or writes it whole to `silver.quarantine`.
+4. **Silver** (`streaming/silver_dedup_join.py`). `MERGE` on
+   `(vehicle_id, event_timestamp)`, late arrivals recorded in
+   `silver.late_events`, GPS teleports flagged, and each event joined to
+   the route, stop and trip definitions in force on its own service date.
+5. **Gold** (`dbt/`). On-time performance, headways, bunching and dwell
+   times, built over Trino and tested on every run.
+6. **Serving** (`serving/`). Streamlit reads gold back through Trino, or
+   through DuckDB over a committed Parquet export.
+
+What the producer actually writes, a real vehicle from the captured feed
+(raw bytes shortened):
+
+```json
+{
+  "schema_version": 1,
+  "feed": "vehicle_positions",
+  "agency": "MBTA",
+  "ingest_ts": 1700000000000,
+  "feed_timestamp": 1787895024,
+  "raw_pb_b64": "CgZ5bmsyMzAiRQogCgtCTC00…",
+  "payload": {
+    "entity_id": "ynk230", "is_deleted": false, "feed_timestamp": 1787895024,
+    "vehicle_id": "ynk230", "vehicle_label": "230", "event_timestamp": 1787894938,
+    "latitude": 42.20148849487305, "longitude": -71.06523895263672,
+    "bearing": null, "speed": null, "odometer": null,
+    "current_stop_sequence": null, "stop_id": null,
+    "current_status": "IN_TRANSIT_TO", "congestion_level": null,
+    "occupancy_status": null, "occupancy_percentage": null,
+    "trip_id": "BL-40770992", "route_id": "Shuttle-Generic", "direction_id": null,
+    "start_time": null, "start_date": null, "schedule_relationship": "ADDED"
+  }
+}
+```
+
+`null` means the feed did not set the field, which is different from
+zero: a bus at bearing 0 is heading north. `raw_pb_b64` is the original
+protobuf entity, so bronze can be re-decoded after a decoder fix without
+re-fetching a feed that only ever shows the present. `ingest_ts` is the
+producer's clock (pinned to a constant in this test record) and is what
+bronze partitions on.
+
+## Tables
+
+Thirteen Iceberg tables, created idempotently by `make tables`:
+
+| table | partitioned by | holds |
+|---|---|---|
+| `bronze.vehicle_positions_raw` | `hours(ingest_ts)` | every vehicle envelope, append-only, with Kafka provenance |
+| `bronze.trip_updates_raw` | `hours(ingest_ts)` | every trip-update envelope, stop predictions nested |
+| `silver.vehicle_positions` | `days(event_timestamp)` | deduplicated, flagged, joined to the schedule |
+| `silver.late_events` | `days(event_timestamp)` | events past the watermark, with their lateness |
+| `silver.trip_stop_predictions` | `days(event_timestamp)` | predictions exploded, unchanged ones collapsed |
+| `silver.quarantine` | `days(quarantined_at)` | failed batches, whole, with the failing metric |
+| `silver.gtfs_feed_versions` | | each static release loaded and its validity window |
+| `silver.dim_routes` | `is_current` | Type 2 route history |
+| `silver.dim_stops` | `is_current` | Type 2 stop history |
+| `silver.dim_trips` | `is_current` | Type 2 trip history |
+| `silver.schedule_stop_times` | `feed_version` | each release's timetable, as a snapshot |
+| `ops.quality_runs` | `days(run_at)` | every gate run and every check, passing ones too |
+| `ops.compaction_log` | `days(run_at)` | what each maintenance run rewrote |
+
+dbt adds two staging views (`stg_vehicle_positions`, `stg_stop_arrivals`)
+and six gold tables: `gold_on_time_performance`, `gold_headway_adherence`,
+`gold_bunching`, `gold_dwell_times`, `gold_route_hourly` and
+`gold_data_quality_daily`.
 
 ---
 
@@ -294,9 +405,10 @@ why silver's `MERGE` on the natural key is what actually makes the
 pipeline converge rather than the checkpoint.
 
 Other places it can still break:
-- **Producer retries.** `enable.idempotence=true` removes broker-side
-  retry duplicates, but a producer crash between `produce()` and `flush()`
-  loses whatever was buffered. That data is gone — the feed is a live
+- **Producer retries.** Idempotent writes with `acks=all` (franz-go's
+  default) remove broker-side retry duplicates, but a producer crash
+  between handing records to the client and the flush loses whatever was
+  buffered. That data is gone — the feed is a live
   window, which is why bronze keeps the original protobuf bytes.
 - **The feed itself.** The agency re-reports unchanged vehicles at a
   13.71% rate. No delivery guarantee addresses that; only the dedup does.
@@ -369,7 +481,7 @@ trivial and the 120 files are the entire cost.
 
 ## Gold marts
 
-Built by dbt over Trino in **6.2 seconds**; **23/23 dbt tests** and **52 unit tests** pass.
+Built by dbt over Trino in **6.2 seconds**; **23/23 dbt tests** and **52 Python unit tests** pass, plus the Go producer's own tests (see [Tests and CI](#tests-and-ci)).
 
 - `gold_on_time_performance` — measured against the schedule release in
   force on each trip's own service date. **51.8% on time** overall
@@ -455,10 +567,8 @@ no server behind it.*
 
 The dashboard is the only part of this project that can be *shown* rather
 than described, and it needed Trino, Nessie, MinIO and Spark behind it —
-about 7 GB of containers. Nothing free hosts that, and a portfolio link
-that only works on the author's laptop is not a link.
-
-So it has two interchangeable backends:
+about 7 GB of containers. Nothing free hosts that, so it runs three
+ways over the same module and the same SQL:
 
 | | live | snapshot | in-browser |
 |---|---|---|---|
@@ -554,6 +664,8 @@ go test -run '^$' -bench . ./gtfsrt/                  # the decode benchmark
 python scripts/bench_python_decode.py                 # its Python counterpart (from the repo root)
 ```
 
+---
+
 ## Orchestration
 
 The pipeline is defined **once**, in
@@ -593,6 +705,101 @@ OpenLineage runs on Spark's async event queue, and an emit failure
 propagates through `tryOrStopSparkContext` and kills the job — a missing
 Marquez must never be able to do that. It did, once, before the probe was
 added.
+
+---
+
+## Tests and CI
+
+| suite | where | what it checks | count |
+|---|---|---|---|
+| Python unit tests | `tests/`, `make test-unit` | GTFS-RT decoding against captured feed bytes, SCD2 hashing and close-out, GPS rules, dedup, the orchestration step contract, every dashboard query on DuckDB | 52 (36 run outside the Spark container) |
+| dbt tests | `dbt/`, `make dbt-test` | SCD2 invariants (one current row, no overlaps, no inverted windows), no duplicate keys in silver or `late_events`, non-negative headways, GPS outliers flagged rather than dropped, OTP joined to the schedule version in force | 23 |
+| Go producer | `producer/`, `make test-producer` | byte parity with the Python reference on 1,092 records, librdkafka's partition on 955 keys, Python's float and string spellings on 31 awkward values | 4 test functions |
+| backend parity | `make verify-snapshot` (needs the stack) | Trino and DuckDB return the same rows in the same order for all 12 dashboard queries | 12 queries |
+| proofs | `make prove-idempotent`, `prove-scd2`, `evolve`, `quality-drill`, `benchmark` | the outputs quoted in this README | 5 |
+
+GitHub Actions runs two jobs on every push and pull request
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+
+- **check**: ruff, pytest, a tripwire that fails if fewer than 25 tests
+  actually ran (a missing dependency otherwise turns `importorskip` into a
+  silent pass), regeneration of the Go producer's golden files from the
+  Python decoder, and a parse of the compose file and the snapshot
+  manifest.
+- **producer**: `gofmt`, `go vet`, the Go tests under the race detector,
+  and a build of the container image.
+
+## Deployment
+
+The live site is two static pages on Vercel, built by
+[`scripts/build_site.sh`](scripts/build_site.sh), which only copies files
+into `build/`: the write-up, the dashboard page, the screenshots, and the
+Python and Parquet the in-browser dashboard runs. It never rewrites the
+Python, so the deployed dashboard runs the repository's own
+`serving/dashboard.py`.
+
+- **Versioned files.** Every file the dashboard fetches carries the
+  deploy's commit (`?v=<sha>`, from `VERCEL_GIT_COMMIT_SHA`) and is served
+  as immutable. Before that, a browser that had cached last hour's
+  `dashboard.py` ran it under this hour's requirements, and removing
+  Plotly broke the page for anyone who had visited recently.
+- **Load time.** A cold first visit downloads 38 MB and draws its first
+  chart in about 7 s, down from 57.9 MB and 11.4 s: Plotly (an 18 MB
+  wheel, for one chart) became Altair, which Streamlit already ships, and
+  the page prefetches the Pyodide runtime, stdlib, pandas and numpy
+  alongside stlite's own JavaScript. DuckDB is not prefetched, because the
+  worker asks for its 10.7 MB wheel before a low-priority prefetch
+  finishes and it downloaded twice. The write-up starts the same warm-up
+  when a reader hovers or focuses a link to the dashboard.
+- **Theme.** The dashboard follows the system light or dark setting while
+  it is open; pinning Streamlit's theme at load left dark text on a dark
+  page after a switch.
+- **Link previews and analytics.** Both pages carry Open Graph tags and a
+  1200×630 card (`docs/img/og-image.png`), and Vercel Web Analytics is on.
+
+## Configuration
+
+Everything is read from `.env` (copy `.env.example`); the Python services
+read it through [`common/config.py`](common/config.py) and the Go producer
+reads the same variables with the same defaults.
+
+| variable | default | what it controls |
+|---|---|---|
+| `GTFS_RT_VEHICLE_POSITIONS_URL`, `GTFS_RT_TRIP_UPDATES_URL` | MBTA's CDN | the two realtime feeds |
+| `GTFS_STATIC_URL`, `GTFS_STATIC_ARCHIVE_INDEX` | MBTA's CDN | the current static schedule and the archive of 1,003 dated releases |
+| `GTFS_AGENCY` | `MBTA` | stamped on every envelope |
+| `POLL_INTERVAL_VP`, `POLL_INTERVAL_TU` | `20`, `60` | seconds between polls |
+| `INCLUDE_CARRIAGE_DETAILS` | `false` | emit `multi_carriage_details` (schema v2); step one of the schema-evolution demo |
+| `KAFKA_BOOTSTRAP`, `TOPIC_VEHICLE_POSITIONS`, `TOPIC_TRIP_UPDATES` | `redpanda:9092`, `gtfsrt.*` | broker and topics |
+| `WATERMARK_MINUTES` | `10` | how late an event can be before it is recorded as late |
+| `QUALITY_MAX_NULL_TRIP_ID_PCT`, `QUALITY_MAX_STALE_PCT` | `5.0`, `25.0` | quality-gate thresholds |
+| `STALE_THRESHOLD_SECONDS` | `120` | when a vehicle report counts as stale |
+| `GPS_MAX_IMPLIED_SPEED_MPS`, `SERVICE_AREA_BBOX` | `45.0`, `41.1,-73.6,43.0,-69.6` | GPS outlier rules |
+| `FALLBACK_AGENCY_TIMEZONE` | `America/New_York` | used only before `agency.txt` has been loaded |
+| `CATALOG_NAME`, `NESSIE_URI`, `WAREHOUSE_BUCKET` | `lakehouse`, Nessie's REST endpoint, `lakehouse` | where the tables live |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `admin`, `password` | MinIO, local development only |
+| `OPENLINEAGE_URL` | `http://marquez:5000` | lineage collector; skipped when it does not answer |
+| `*_VERSION` | pinned | every image version in the stack |
+
+## Troubleshooting
+
+- **Containers sit in "Created" with no logs.** A host port is taken. On
+  macOS, AirPlay Receiver owns 5000, which is why Marquez is remapped to
+  5010. `make doctor` names the port.
+- **Spark jobs fail oddly after a while.** Check free disk. Iceberg writes
+  a snapshot per commit and a streaming trigger commits constantly; `make
+  compact` reclaims space and `make clean` drops the volumes.
+- **Everything is slow, or dbt hangs.** Trino is capped at 1.5 GB and dbt
+  runs with `threads: 2` for that reason. Four concurrent CTAS queries
+  starve each other until the coordinator abandons them, which looks like
+  a hang rather than an error.
+- **The dashboard is empty.** Run `make dbt`; the gold tables do not exist
+  until it has.
+- **`streamlit run` fails outside Docker.** Use the venv in [Run it](#run-it).
+  A `streamlit` on your `PATH` can be a stale launcher for a Python that
+  no longer exists, and a global install may lack `duckdb`.
+- **The optional profiles do not all fit.** On a 7.7 GiB Docker allocation,
+  bring them up one at a time.
 
 ---
 
@@ -721,7 +928,7 @@ transit-lakehouse/
 ├── scripts/build_site.sh       copies pages + python + parquet into build/
 ├── vercel.json                 one static deployment for both pages
 ├── scripts/verify_snapshot.py  asserts both backends agree, row for row
-├── tests/                      52 tests
+├── tests/                      52 Python tests (the Go tests live in producer/)
 └── docs/                       architecture · lineage · schema evolution · serving
 ```
 
@@ -745,7 +952,9 @@ make export-snapshot   freeze gold for the no-stack dashboard
 make verify-snapshot   assert both dashboard backends agree
 make dashboard-snapshot serve the dashboard from the frozen snapshot
 make diagram           regenerate docs/architecture.{svg,png}
-make test              52 unit tests + 23 dbt tests
+make test              52 unit tests + Go producer tests + 23 dbt tests
+make test-producer     Go tests in a container, no local Go needed
+make golden            regenerate the Go producer's reference records
 make sql               interactive Trino shell
 ```
 

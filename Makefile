@@ -153,10 +153,16 @@ evolve: ## add the multi-carriage field end-to-end and prove old data reads
 	$(SPARK_EXEC) $(SPARK_SUBMIT) /opt/app/streaming/evolve_schema.py
 
 # ── tests ───────────────────────────────────────────────────────────────
-.PHONY: test test-unit lint
-test: test-unit dbt-test ## unit + dbt tests
+.PHONY: test test-unit test-producer golden lint
+test: test-unit test-producer dbt-test ## unit + Go producer + dbt tests
 test-unit: ## pytest (decoder, SCD2, GPS rules, dedup)
 	$(SPARK_EXEC) python3 -m pytest /opt/app/tests -q
+test-producer: ## Go producer: parity with the Python reference, librdkafka partitions, encoder (no local Go needed)
+	docker run --rm -v "$$PWD":/w -w /w/producer -v transit-lakehouse-gomod:/go/pkg/mod \
+	  golang:1.27.5-alpine go test ./...
+golden: ## regenerate producer/testdata/*.golden from ingest/gtfs_rt.py
+	docker run --rm -v "$$PWD":/opt/app -w /opt/app transit-lakehouse/python:latest \
+	  python scripts/golden_envelopes.py
 lint: ## ruff (runs in a throwaway container; ruff is a dev-only dep)
 	docker run --rm -v "$$PWD":/w -w /w python:3.11-slim sh -c \
 	  "pip install -q ruff==0.14.4 && ruff check ." 

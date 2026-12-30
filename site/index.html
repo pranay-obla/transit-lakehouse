@@ -1030,6 +1030,40 @@ SIMULATED DEGRADATION: trip_id:0.4 (in-memory only; bronze untouched)
   </div>
 </section>
 
+<section id="producer">
+  <div class="col shead">
+    <p class="eyebrow">Ingest</p>
+    <h2>The producer, rewritten in Go</h2>
+    <p class="lede">
+      The service that polls MBTA and publishes to Redpanda was Python. It is now
+      one static Go binary on a 13&nbsp;MB distroless image, held to the Python
+      producer&rsquo;s exact output: the same bytes for every one of 1,092 records,
+      and the same Kafka partition as librdkafka for all 955 real keys.
+    </p>
+  </div>
+  <div class="col stack g16" style="max-width:none">
+    <div class="tw" style="max-width:46rem">
+      <table>
+        <thead><tr><th></th><th class="n">Python</th><th class="n">Go</th></tr></thead>
+        <tbody>
+          <tr><td>image</td><td class="n">859 MB</td><td class="n">13.1 MB</td></tr>
+          <tr><td>decode, vehicle feed</td><td class="n">1.53 ms</td><td class="n">0.81 ms</td></tr>
+          <tr><td>decode, trip updates</td><td class="n">16.9 ms</td><td class="n">9.0 ms</td></tr>
+          <tr><td>CPU, 3 minutes live</td><td class="n">1.06 s</td><td class="n">1.62 s</td></tr>
+          <tr><td>memory, median</td><td class="n">42&ndash;57 MiB</td><td class="n">54 MiB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="col" style="color:var(--mut)">
+      Decoding got 1.9&times; faster and the end-to-end numbers did not move. The
+      Python version&rsquo;s busy parts were already C (the protobuf parser,
+      librdkafka and the JSON encoder), and Go spends what it saves on garbage
+      collection. What the rewrite buys is the deployable: no interpreter, no C
+      library, no repository mount, a non-root user.
+    </p>
+  </div>
+</section>
+
 <section id="bugs">
   <div class="col shead">
     <p class="eyebrow">Found by checking output, not by reasoning about it</p>
