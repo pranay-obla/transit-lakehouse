@@ -22,6 +22,7 @@ decides whether a batch is promoted or quarantined whole.
 | **Nessie** as catalog | Speaks the Iceberg REST protocol, so Spark and Trino share one catalog with no Hive Metastore. Git-style branches make write-audit-publish a natural next step. |
 | **Spark** over Flink | More postings ask for it. Flink would genuinely be better here — true event-time streaming with real watermark semantics rather than micro-batches — and the watermark discussion below is partly a consequence of that choice. |
 | **merge-on-read** for silver | Continuous upserts; copy-on-write would rewrite whole partitions per micro-batch. The cost is read amplification that grows until compaction, which is what the benchmark measures. |
+| **Go** for the producer | A long-running network service is what Go is for, and it ships as a 13 MB static binary with no interpreter or C library. It did not make ingest faster — the Python version's hot path was already C — and the [README](../README.md#the-producer-rewritten-in-go) has the measurements. |
 | **Trino** for serving | dbt and the dashboard hit the same tables Spark writes, with no copy step. |
 | **DuckDB** as a second serving engine | Lets the dashboard run without the stack, and turns the portable-SQL claim into something `make verify-snapshot` can check. The browser build reuses it through Pyodide. See [serving.md](serving.md). |
 

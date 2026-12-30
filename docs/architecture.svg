@@ -2,7 +2,7 @@
      aria-labelledby="arch-title arch-desc" class="arch-svg">
   <title id="arch-title">transit-lakehouse architecture</title>
   <desc id="arch-desc">Left to right: two GTFS-realtime protobuf feeds and a static GTFS
-    archive; a Python producer into Redpanda; Spark Structured Streaming jobs for bronze
+    archive; a Go producer into Redpanda; Spark Structured Streaming jobs for bronze
     ingest, the quality gate, and the silver transforms; Iceberg tables on MinIO for bronze,
     silver, Type 2 dimensions and quarantine; then dbt over Trino building gold, served by
     Streamlit. Dimensions feed the silver join as of each event's service date, and the Spark
@@ -74,7 +74,7 @@
 
   <!-- band 2: ingest -->
   <rect class="box" x="208" y="48" width="136" height="128" rx="6"/>
-  <text class="m" x="220" y="74">producer.py</text>
+  <text class="m" x="220" y="74">producer (Go)</text>
   <text class="s" x="220" y="94">protobuf → JSON</text>
   <text class="s" x="220" y="110">raw bytes kept</text>
   <text class="s" x="220" y="126">conditional GET</text>

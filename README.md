@@ -502,6 +502,58 @@ dishonesty the rest of this repo is built to avoid.
 
 ---
 
+## The producer, rewritten in Go
+
+The ingest service (poll two protobuf feeds, decode, publish one JSON
+envelope per entity) was Python. It is now [Go](producer/): one static
+binary on a distroless image. It is held to the Python producer's
+output, not just its intent:
+
+- **Byte-identical records.** For the captured real feeds, every Kafka
+  key and value it produces equals what the Python producer produced —
+  1,092 records, including a synthetic feed for the paths real data never
+  reaches (non-ASCII, `-0.0`, exponent floats, missing trips). That took a
+  small encoder, [`pyjson`](producer/pyjson/pyjson.go), because Go's
+  `encoding/json` writes `180` where Python wrote `180.0`, sorts keys, and
+  escapes different characters. CI regenerates the reference from
+  [`ingest/gtfs_rt.py`](ingest/gtfs_rt.py) so it cannot drift either.
+- **The same partitions.** librdkafka hashes keys with CRC-32; Go Kafka
+  clients default to murmur2, which would have moved every vehicle to a
+  different partition at cutover. All 955 real keys were produced through
+  librdkafka and the Go partitioner matches it on every one.
+
+What it changed, measured on the same live feeds and broker:
+
+| | Python | Go |
+|---|---|---|
+| image | 859 MB (shared with other services) | **13.1 MB** |
+| decode + envelope, vehicle feed | 1.53 ms | **0.81 ms** |
+| decode + envelope, trip-updates feed | 16.9 ms | **9.0 ms** |
+| CPU over 3 minutes live | **1.06 s** | 1.62 s |
+| memory, median | **42–57 MiB** (two runs) | 54 MiB |
+| fetching the feed | ~45 ms | ~45 ms |
+
+Decoding is 1.9× faster and the end-to-end numbers did not move.
+Python's hot path was already compiled code — the protobuf parser,
+librdkafka and the JSON encoder are all C — so there was little
+interpreter time to win back, and Go spends what it saves on garbage
+collection. With Go's default collector the service sat at 98 MiB holding
+the previous trip-updates feed's garbage; `GOMEMLIMIT=40MiB` brings it to
+54 MiB for slightly more collection work. Fetch time is the same for both
+clients and so is its tail: the occasional 430–575 ms request is MBTA's
+CDN serving a freshly updated feed, which the new per-phase log line
+(`fetch · decode · publish`) made visible.
+
+So the case for it is the deployable, not the speed: a 13 MB image with
+no interpreter, no C library and no repository mount, running as a
+non-root user, verified to be a drop-in replacement.
+
+```bash
+cd producer && go test ./...                          # parity, partitions, encoder
+go test -run '^$' -bench . ./gtfsrt/                  # the decode benchmark
+python scripts/bench_python_decode.py                 # its Python counterpart (from the repo root)
+```
+
 ## Orchestration
 
 The pipeline is defined **once**, in
@@ -637,9 +689,12 @@ transit-lakehouse/
 ├── docker-compose.yml          profiles: default · ui · lineage · orchestration · airflow
 ├── Makefile                    up / seed / stream / backfill / quality / benchmark / test
 ├── common/config.py            every tunable, read from .env
+├── producer/                   GTFS-RT → Redpanda in Go: one static binary, 13 MB image
+│   ├── gtfsrt/                 decoder + envelopes, parity-tested against gtfs_rt.py
+│   ├── pyjson/                 JSON written byte-for-byte as Python's json.dumps
+│   └── testdata/               golden records, librdkafka partition assignments
 ├── ingest/
-│   ├── gtfs_rt.py              protobuf decoding, enum labels, HasField handling
-│   ├── producer.py             → Redpanda, idempotent, conditional GET
+│   ├── gtfs_rt.py              reference decoder the Go producer is held to
 │   └── static_gtfs_loader.py   SCD2 two-step upsert + timetable snapshots
 ├── streaming/
 │   ├── create_tables.py        13 Iceberg tables

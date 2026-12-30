@@ -196,23 +196,17 @@ services:
 
   # ── ingest: protobuf -> redpanda ────────────────────────────────────────
   producer:
+    # Go, one static binary on distroless (producer/Dockerfile). Built from
+    # producer/ alone; it needs no repository mount and no Python.
     build:
-      context: .
-      dockerfile: docker/python.Dockerfile
-    image: transit-lakehouse/python:latest
+      context: ./producer
+    image: transit-lakehouse/producer:latest
     container_name: producer
     depends_on:
       redpanda: { condition: service_healthy }
     env_file: .env
     environment:
       KAFKA_BOOTSTRAP: redpanda:9092
-      PYTHONPATH: /opt/app
-      PYTHONUNBUFFERED: "1"
-    volumes:
-      - .:/opt/app
-      - gtfs-cache:/opt/gtfs_cache
-    working_dir: /opt/app
-    command: ["python", "-m", "ingest.producer"]
     restart: unless-stopped
     deploy:
       resources:

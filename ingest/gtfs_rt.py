@@ -1,6 +1,11 @@
-"""GTFS-realtime protobuf decoding.
+"""GTFS-realtime protobuf decoding -- the reference implementation.
 
-Decoding happens here, in the producer, so that everything downstream of
+The producer that runs is Go (producer/gtfsrt), a port of this module.
+This one stays as its specification: scripts/golden_envelopes.py runs it
+over the captured feeds to write the bytes the Go producer must reproduce,
+and CI regenerates those files to prove the two still agree.
+
+Decoding happens in the producer, not in Spark, so that everything downstream of
 Kafka is self-describing. The original `FeedEntity` bytes are carried
 along base64-encoded in `raw_pb_b64`, which means bronze can be
 re-decoded in place after a decoder fix without re-fetching from the

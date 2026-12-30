@@ -42,10 +42,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          # app.txt minus confluent-kafka, which needs librdkafka headers
-          # that nothing here exercises.
-          grep -v '^confluent-kafka' requirements/app.txt > /tmp/ci-requirements.txt
-          pip install -r /tmp/ci-requirements.txt
+          pip install -r requirements/app.txt
           pip install ruff==0.14.4 pytest==8.4.2 pyyaml==6.0.3
 
       - name: Lint
@@ -67,6 +64,12 @@ jobs:
           assert ran >= 25, f"only {ran} tests ran; something is being skipped that should not be"
           PY
 
+      - name: Go producer's golden files still match the Python decoder
+        # producer/testdata/*.golden are what the Go producer is held to.
+        # Regenerating them from ingest/gtfs_rt.py and diffing means the
+        # reference itself cannot drift unnoticed.
+        run: python scripts/golden_envelopes.py --check
+
       - name: Compose file is valid
         run: |
           python -c "import yaml,sys; yaml.safe_load(open('docker-compose.yml')); print('docker-compose.yml parses')"
@@ -80,3 +83,32 @@ jobs:
           assert "not a live feed" in m["note"], "snapshot must say it is frozen"
           print(f"snapshot: {len(m['tables'])} tables, {m['total_kb']} KB, exported {m['exported_at']}")
           PY
+
+  producer:
+    # The Go GTFS-realtime producer: formatting, vet, the parity tests
+    # against the Python producer's output and librdkafka's partitions,
+    # and the container build itself.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: producer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: producer/go.mod
+          cache-dependency-path: producer/go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: vet
+        run: go vet ./...
+
+      - name: Tests (parity, partitions, encoder)
+        run: go test -race -count=1 ./...
+
+      - name: Container builds
+        run: docker build -t transit-lakehouse/producer:ci .

@@ -16,7 +16,6 @@ SHELL := /bin/bash
 
 COMPOSE      := docker compose
 SPARK_EXEC   := $(COMPOSE) exec -T spark
-PY_EXEC      := $(COMPOSE) exec -T producer
 TX_EXEC      := $(COMPOSE) exec -T transform
 SPARK_SUBMIT := /opt/spark/bin/spark-submit --master 'local[*]'
 
